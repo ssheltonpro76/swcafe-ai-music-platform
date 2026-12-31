@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Sparkles, PenLine, SlidersHorizontal, AudioLines, Library,
-  Search, Play, Heart, Music2, Wand2, Disc3,
+  Search, Play, Heart, Music2, Plus, Share2, ListMusic, Image as ImageIcon,
+  Mic, AudioLines, Clapperboard, Disc3, ArrowLeft,
 } from 'lucide-react';
 import { getSavedSongsWithRecalled, SavedSong } from '../songs';
 import SongCreatorView from './SongCreatorView';
@@ -13,42 +13,54 @@ interface CreateWorkspaceProps {
   onNavigate: (tab: string) => void;
   onPlay: (title: string, artist: string, cover: string, audioUrl?: string) => void;
   onOpenVoice: () => void;
-  /** Prefill handed in from elsewhere (e.g. Replace Section). */
   initialData?: { lyrics: string; title: string; genre: string } | null;
-  /** Which part of the combined window to open on. */
   initialSection?: CreateSection;
 }
 
 const coverFor = (song: SavedSong) => `https://picsum.photos/seed/swcafe${song.coverId}/200/200`;
 
+type ModeTab = 'songs' | 'speech' | 'sounds' | 'visuals';
+
 /**
- * One combined Create window (Dec 30, 2026): Song Creator and
- * LyricsChujai live here as sections of the same window instead of
- * separate windows with overlapping title / style / lyrics fields.
- * The old duplicate simple-create panel is gone — Song Creator is the
- * one place those fields live. Lyrics written in LyricsChujai flow
- * straight into the Song section, prefilled. Both tools stay mounted
- * (hidden, not unmounted) so switching sections never loses work.
- * Your Library feed is the third section.
+ * Clean three-zone Create (Dec 30, 2026, per Stephen's reference photo —
+ * layout only, all SwCafe branding/tools): slim nav lives in Sidebar;
+ * here a center Create panel (Songs/Speech/Sounds/Visuals, Simple/
+ * Advanced, +Audio +Voice +Inspo, Lyrics box, Styles box, Create) sits
+ * beside the right-hand library list (Songs/Visuals rows).
+ * Simple Create hands the lyrics/styles/title into the full Song
+ * Creator (Advanced) and starts generation there. LyricsChujai opens
+ * from +Inspo; both full tools stay mounted so work is never lost.
  */
 const CreateWorkspace: React.FC<CreateWorkspaceProps> = ({
   onNavigate, onPlay, onOpenVoice, initialData, initialSection = 'song',
 }) => {
-  const [section, setSection] = useState<CreateSection>(initialSection);
+  const [view, setView] = useState<'simple' | 'advanced' | 'lyrics'>(
+    initialSection === 'lyrics' ? 'lyrics' : 'simple',
+  );
+  const [modeTab, setModeTab] = useState<ModeTab>('songs');
+  const [libTab, setLibTab] = useState<'songs' | 'visuals'>('songs');
+  const [lyrics, setLyrics] = useState(initialData?.lyrics ?? '');
+  const [styles, setStyles] = useState(initialData?.genre ?? '');
+  const [title, setTitle] = useState(initialData?.title ?? '');
   const [songData, setSongData] = useState(initialData ?? null);
+  const [generateSignal, setGenerateSignal] = useState(0);
   const [search, setSearch] = useState('');
   const [liked, setLiked] = useState<string[]>([]);
   const [songs, setSongs] = useState<SavedSong[]>([]);
 
-  // New prefill from outside (Replace Section, deep links) → Song section.
   useEffect(() => {
     if (initialData) {
       setSongData(initialData);
-      setSection('song');
+      setLyrics(initialData.lyrics ?? '');
+      setStyles(initialData.genre ?? '');
+      setTitle(initialData.title ?? '');
+      setView('advanced');
     }
   }, [initialData]);
 
-  useEffect(() => { setSection(initialSection); }, [initialSection]);
+  useEffect(() => {
+    if (initialSection === 'lyrics') setView('lyrics');
+  }, [initialSection]);
 
   useEffect(() => {
     const load = () => setSongs(getSavedSongsWithRecalled());
@@ -64,106 +76,250 @@ const CreateWorkspace: React.FC<CreateWorkspaceProps> = ({
       s.title.toLowerCase().includes(q) || s.genre.toLowerCase().includes(q));
   }, [songs, search]);
 
-  const sections: { id: CreateSection; label: string; icon: React.ElementType }[] = [
-    { id: 'song', label: 'Create Song', icon: Sparkles },
-    { id: 'lyrics', label: 'LyricsChujai', icon: PenLine },
-    { id: 'library', label: 'Your Library', icon: Library },
+  const handleSimpleCreate = () => {
+    setSongData({
+      lyrics: lyrics.trim(),
+      title: title.trim(),
+      genre: styles.trim() || '90s R&B, soul',
+    });
+    setView('advanced');
+    setGenerateSignal(n => n + 1);
+  };
+
+  const boxCls =
+    'w-full bg-[#14110c] border border-white/[0.07] rounded-2xl px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-amber-400/50 transition-colors resize-none';
+
+  const modeTabs: { id: ModeTab; label: string }[] = [
+    { id: 'songs', label: 'Songs' },
+    { id: 'speech', label: 'Speech' },
+    { id: 'sounds', label: 'Sounds' },
+    { id: 'visuals', label: 'Visuals' },
   ];
 
-  const tools = [
-    { id: 'studio', label: 'Studio', icon: SlidersHorizontal },
-    { id: 'stem-splitter', label: 'Stems', icon: AudioLines },
-    { id: 'browser', label: 'Sounds / Browser', icon: Disc3 },
-  ];
-
-  const inputCls =
-    'w-full bg-[#171410] border border-amber-200/10 rounded-xl px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-amber-400/50 transition-colors';
-
-  return (
-    <div className="max-w-[1500px] mx-auto animate-in fade-in duration-500 text-left">
-      {/* ── Combined window header: one Create, three sections ─────── */}
-      <div className="flex flex-col md:flex-row md:items-center gap-3 mb-5">
-        <h2 className="font-['Oswald'] text-lg tracking-[0.18em] uppercase text-amber-100 shrink-0">Create</h2>
-        <div className="flex bg-black/60 border border-amber-200/10 rounded-full p-1 self-start">
-          {sections.map(s => (
+  /* ── Advanced / LyricsChujai: full tools, kept mounted ── */
+  const toolsView = (
+      <div className={`max-w-[1500px] mx-auto animate-in fade-in duration-300 text-left ${view === 'simple' ? 'hidden' : ''}`}>
+        <div className="flex items-center gap-3 mb-4">
+          <button
+            onClick={() => setView('simple')}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.04] border border-white/10 text-xs font-bold text-zinc-200 hover:border-amber-400/40 hover:text-amber-200 transition-colors"
+          >
+            <ArrowLeft size={14} /> Simple Create
+          </button>
+          <div className="flex bg-black/60 border border-amber-200/10 rounded-full p-1">
             <button
-              key={s.id}
-              onClick={() => setSection(s.id)}
-              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[11px] font-bold uppercase tracking-wider transition-all ${
-                section === s.id ? 'bg-amber-400 text-black' : 'text-zinc-400 hover:text-zinc-100'
-              }`}
+              onClick={() => setView('advanced')}
+              className={`px-4 py-1.5 rounded-full text-[11px] font-bold uppercase tracking-wider transition-all ${view === 'advanced' ? 'bg-amber-400 text-black' : 'text-zinc-400 hover:text-zinc-100'}`}
             >
-              <s.icon size={13} /> {s.label}
+              Advanced · Song Creator
             </button>
-          ))}
+            <button
+              onClick={() => setView('lyrics')}
+              className={`px-4 py-1.5 rounded-full text-[11px] font-bold uppercase tracking-wider transition-all ${view === 'lyrics' ? 'bg-amber-400 text-black' : 'text-zinc-400 hover:text-zinc-100'}`}
+            >
+              LyricsChujai
+            </button>
+          </div>
         </div>
-        <div className="flex gap-1.5 md:ml-auto">
-          {tools.map(t => (
+        <div className={view === 'advanced' ? '' : 'hidden'}>
+          <SongCreatorView
+            initialData={songData ?? undefined}
+            onPlay={onPlay}
+            onOpenLyricStudio={() => setView('lyrics')}
+            generateSignal={generateSignal}
+          />
+        </div>
+        <div className={view === 'lyrics' ? '' : 'hidden'}>
+          <LyricsChujaiView
+            onNavigate={onNavigate}
+            onSendToCreator={(data) => {
+              setSongData(data);
+              setLyrics(data.lyrics ?? '');
+              setStyles(data.genre ?? '');
+              setTitle(data.title ?? '');
+              setView('advanced');
+            }}
+          />
+        </div>
+      </div>
+  );
+
+  /* ── Simple: center Create panel + right library ── */
+  return (
+    <>
+    {toolsView}
+    <div className={`max-w-[1500px] mx-auto animate-in fade-in duration-300 text-left grid lg:grid-cols-[400px_minmax(0,1fr)] gap-6 items-start ${view !== 'simple' ? 'hidden' : ''}`}>
+      {/* Center Create panel */}
+      <section className="bg-[#0d0b08] border border-white/[0.06] rounded-3xl p-5 space-y-4 lg:sticky lg:top-0">
+        <div className="flex gap-5 border-b border-white/[0.07]">
+          {modeTabs.map(t => (
             <button
               key={t.id}
-              onClick={() => onNavigate(t.id)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/[0.03] border border-white/5 text-[12px] font-semibold text-zinc-300 hover:text-amber-200 hover:border-amber-400/40 transition-colors"
+              onClick={() => setModeTab(t.id)}
+              className={`pb-2.5 text-sm font-semibold transition-colors border-b-2 -mb-px ${
+                modeTab === t.id ? 'text-white border-amber-400' : 'text-zinc-500 border-transparent hover:text-zinc-200'
+              }`}
             >
-              <t.icon size={14} className="text-amber-400" /> {t.label}
+              {t.label}
             </button>
           ))}
-          <button
-            onClick={onOpenVoice}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/[0.03] border border-white/5 text-[12px] font-semibold text-zinc-300 hover:text-amber-200 hover:border-amber-400/40 transition-colors"
-          >
-            <Wand2 size={14} className="text-amber-400" /> Vocal Lab
-          </button>
         </div>
-      </div>
 
-      {/* ── Song Creator (full tool, kept mounted) ─────────────────── */}
-      <div className={section === 'song' ? '' : 'hidden'}>
-        <SongCreatorView
-          initialData={songData ?? undefined}
-          onPlay={onPlay}
-          onOpenLyricStudio={() => setSection('lyrics')}
-        />
-      </div>
+        {modeTab === 'songs' && (
+          <>
+            <div className="flex items-center gap-2">
+              <div className="flex bg-black/60 border border-white/[0.07] rounded-full p-1">
+                <span className="px-3.5 py-1 rounded-full text-[11px] font-bold bg-amber-400 text-black">Simple</span>
+                <button
+                  onClick={() => setView('advanced')}
+                  className="px-3.5 py-1 rounded-full text-[11px] font-bold text-zinc-400 hover:text-zinc-100 transition-colors"
+                >
+                  Advanced
+                </button>
+              </div>
+              <span className="ml-auto text-[11px] font-bold text-zinc-500 border border-white/10 rounded-full px-2.5 py-1">v5.5</span>
+            </div>
 
-      {/* ── LyricsChujai (full tool, kept mounted) ─────────────────── */}
-      <div className={section === 'lyrics' ? '' : 'hidden'}>
-        <LyricsChujaiView
-          onNavigate={onNavigate}
-          onSendToCreator={(data) => {
-            setSongData(data);
-            setSection('song');
-          }}
-        />
-      </div>
+            <div className="flex gap-2">
+              <button onClick={() => onNavigate('browser')} className="flex-1 flex items-center justify-center gap-1 py-2 rounded-full bg-white/[0.04] border border-white/[0.07] text-xs font-semibold text-zinc-300 hover:border-amber-400/40 hover:text-amber-200 transition-colors">
+                <Plus size={13} /> Audio
+              </button>
+              <button onClick={onOpenVoice} className="flex-1 flex items-center justify-center gap-1 py-2 rounded-full bg-white/[0.04] border border-white/[0.07] text-xs font-semibold text-zinc-300 hover:border-amber-400/40 hover:text-amber-200 transition-colors">
+                <Plus size={13} /> Voice
+              </button>
+              <button onClick={() => setView('lyrics')} className="flex-1 flex items-center justify-center gap-1 py-2 rounded-full bg-white/[0.04] border border-white/[0.07] text-xs font-semibold text-zinc-300 hover:border-amber-400/40 hover:text-amber-200 transition-colors">
+                <Plus size={13} /> Inspo
+              </button>
+            </div>
 
-      {/* ── Your Library feed ──────────────────────────────────────── */}
-      <section className={section === 'library' ? '' : 'hidden'}>
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
-          <h3 className="font-['Oswald'] text-base tracking-[0.18em] uppercase text-amber-100 shrink-0">Your Library</h3>
-          <div className="relative flex-1 max-w-md sm:ml-auto">
+            <div>
+              <label className="block text-xs font-bold text-zinc-300 mb-1.5">Lyrics</label>
+              <textarea
+                value={lyrics}
+                onChange={e => setLyrics(e.target.value)}
+                rows={9}
+                placeholder={'[Verse]\nWrite your lyrics here, one line at a time…\n\n[Chorus]\nLeave this empty and SwCafe writes them for you.'}
+                className={boxCls}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-300 mb-1.5">Styles</label>
+              <textarea
+                value={styles}
+                onChange={e => setStyles(e.target.value)}
+                rows={2}
+                placeholder="90s R&B, male, slow tempo, e-piano…"
+                className={boxCls}
+              />
+            </div>
+
+            <input
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              placeholder="Title (optional)"
+              className={`${boxCls} py-2.5`}
+            />
+
+            <button
+              onClick={handleSimpleCreate}
+              className="w-full py-3.5 rounded-full bg-gradient-to-r from-amber-500 to-yellow-600 text-black text-sm font-extrabold tracking-wide hover:opacity-90 transition-opacity flex items-center justify-center gap-2"
+            >
+              <Music2 size={16} /> Create
+            </button>
+            <p className="text-[11px] text-zinc-600 text-center">Create opens Advanced and starts generating with these lyrics &amp; styles.</p>
+          </>
+        )}
+
+        {modeTab === 'speech' && (
+          <div className="space-y-3 py-2">
+            <p className="text-sm text-zinc-400 leading-relaxed">Your voices live in Vocal Lab — pick a persona, then use <span className="text-zinc-200 font-semibold">+ Voice</span> on the Songs tab.</p>
+            <button onClick={onOpenVoice} className="w-full py-3 rounded-full bg-gradient-to-r from-amber-500 to-yellow-600 text-black text-sm font-extrabold hover:opacity-90 transition-opacity flex items-center justify-center gap-2">
+              <Mic size={16} /> Vocal Lab — My Voices
+            </button>
+          </div>
+        )}
+
+        {modeTab === 'sounds' && (
+          <div className="space-y-2.5 py-2">
+            <p className="text-sm text-zinc-400 leading-relaxed">One-shots, loops and your whole sound library.</p>
+            <button onClick={() => onNavigate('browser')} className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl bg-white/[0.04] border border-white/[0.07] text-sm font-semibold text-zinc-200 hover:border-amber-400/40 transition-colors">
+              <Disc3 size={17} className="text-amber-400" /> Sounds / Browser
+            </button>
+            <button onClick={() => onNavigate('stem-splitter')} className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl bg-white/[0.04] border border-white/[0.07] text-sm font-semibold text-zinc-200 hover:border-amber-400/40 transition-colors">
+              <AudioLines size={17} className="text-amber-400" /> Stems
+            </button>
+            <button onClick={() => setView('advanced')} className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl bg-white/[0.04] border border-white/[0.07] text-sm font-semibold text-zinc-200 hover:border-amber-400/40 transition-colors">
+              <Music2 size={17} className="text-amber-400" /> Make a sound (Advanced)
+            </button>
+          </div>
+        )}
+
+        {modeTab === 'visuals' && (
+          <div className="space-y-2.5 py-2">
+            <p className="text-sm text-zinc-400 leading-relaxed">Cover art, scenes and video for your songs.</p>
+            <button onClick={() => onNavigate('album-creator')} className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl bg-white/[0.04] border border-white/[0.07] text-sm font-semibold text-zinc-200 hover:border-amber-400/40 transition-colors">
+              <ImageIcon size={17} className="text-amber-400" /> Album Art
+            </button>
+            <button onClick={() => onNavigate('scenes')} className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl bg-white/[0.04] border border-white/[0.07] text-sm font-semibold text-zinc-200 hover:border-amber-400/40 transition-colors">
+              <Clapperboard size={17} className="text-amber-400" /> Scenes Studio
+            </button>
+            <button onClick={() => onNavigate('video-editor')} className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl bg-white/[0.04] border border-white/[0.07] text-sm font-semibold text-zinc-200 hover:border-amber-400/40 transition-colors">
+              <Play size={17} className="text-amber-400" /> Video Editor
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Right library list */}
+      <section className="min-w-0">
+        <div className="flex items-center gap-2 mb-4">
+          <div className="flex bg-black/60 border border-white/[0.07] rounded-full p-1">
+            {(['songs', 'visuals'] as const).map(t => (
+              <button
+                key={t}
+                onClick={() => setLibTab(t)}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold capitalize transition-all ${libTab === t ? 'bg-amber-400 text-black' : 'text-zinc-400 hover:text-zinc-100'}`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <div className="relative flex-1 max-w-xs ml-auto">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" />
             <input
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder="Search your songs…"
-              className={`${inputCls} pl-10 rounded-full`}
+              className="w-full bg-[#14110c] border border-white/[0.07] rounded-full pl-10 pr-4 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-amber-400/50 transition-colors"
             />
           </div>
+          <span className="hidden sm:flex items-center gap-1.5 text-xs font-semibold text-zinc-500"><ListMusic size={15} /> List</span>
         </div>
 
-        {feed.length === 0 ? (
-          <div className="bg-[#100e0a] border border-amber-200/10 rounded-3xl p-12 text-center space-y-3">
+        {libTab === 'visuals' ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+            {feed.map(song => (
+              <button key={song.id} onClick={() => onPlay(song.title, 'SwCafe', coverFor(song), song.audioUrl)} className="group text-left">
+                <span className="block rounded-2xl overflow-hidden border border-white/[0.06] group-hover:border-amber-400/40 transition-colors">
+                  <img src={coverFor(song)} alt="" className="w-full aspect-square object-cover" />
+                </span>
+                <span className="block text-xs font-semibold text-zinc-200 truncate mt-2">{song.title}</span>
+                <span className="block text-[11px] text-zinc-500 truncate">{song.genre}</span>
+              </button>
+            ))}
+            {feed.length === 0 && <p className="col-span-full text-sm text-zinc-500 py-10 text-center">No visuals yet — make a song and its cover lands here.</p>}
+          </div>
+        ) : feed.length === 0 ? (
+          <div className="border border-white/[0.06] rounded-3xl p-12 text-center space-y-3">
             <Music2 size={36} className="mx-auto text-amber-500/60" />
             <p className="text-zinc-300 font-semibold">No songs here yet</p>
-            <p className="text-sm text-zinc-500">Make one in Create Song — it lands in this feed.</p>
+            <p className="text-sm text-zinc-500">Write lyrics on the left, hit Create — it lands in this list.</p>
           </div>
         ) : (
-          <ul className="space-y-1.5">
+          <ul className="divide-y divide-white/[0.05]">
             {feed.map(song => (
-              <li
-                key={song.id}
-                className="group flex items-center gap-4 bg-[#100e0a]/80 hover:bg-[#171410] border border-white/5 hover:border-amber-400/25 rounded-2xl px-3.5 py-3 transition-colors"
-              >
+              <li key={song.id} className="group flex items-center gap-4 py-3 px-2 rounded-2xl hover:bg-white/[0.03] transition-colors">
                 <button
                   onClick={() => onPlay(song.title, 'SwCafe', coverFor(song), song.audioUrl)}
                   className="relative shrink-0 rounded-xl overflow-hidden"
@@ -175,14 +331,16 @@ const CreateWorkspace: React.FC<CreateWorkspaceProps> = ({
                   </span>
                 </button>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-zinc-100 truncate">{song.title}</p>
+                  <p className="text-sm font-semibold text-zinc-100 truncate">
+                    {song.title} <span className="text-[10px] font-bold text-amber-400/80 ml-1">{song.engine}</span>
+                  </p>
                   <p className="text-xs text-zinc-500 truncate mt-0.5">
-                    {song.genre}{song.bpm ? ` · ${song.bpm} BPM` : ''} · {song.engine}
+                    {song.genre}{song.bpm ? ` · ${song.bpm} BPM` : ''}
+                  </p>
+                  <p className="text-[11px] text-zinc-600 mt-1">
+                    stephenshelton · {new Date(song.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </p>
                 </div>
-                <span className="hidden md:block text-[11px] text-zinc-600 shrink-0">
-                  {new Date(song.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                </span>
                 <button
                   onClick={() => setLiked(prev => prev.includes(song.id) ? prev.filter(id => id !== song.id) : [...prev, song.id])}
                   className="shrink-0 p-1.5 hover:scale-110 transition-transform"
@@ -190,12 +348,16 @@ const CreateWorkspace: React.FC<CreateWorkspaceProps> = ({
                 >
                   <Heart size={17} className={liked.includes(song.id) ? 'text-amber-400 fill-amber-400' : 'text-zinc-500'} />
                 </button>
+                <span className="hidden sm:flex shrink-0 items-center gap-1 text-[11px] font-semibold text-zinc-500">
+                  <Share2 size={14} /> Share
+                </span>
               </li>
             ))}
           </ul>
         )}
       </section>
     </div>
+    </>
   );
 };
 

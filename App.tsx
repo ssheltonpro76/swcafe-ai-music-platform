@@ -33,6 +33,7 @@ const App: React.FC = () => {
   const [replaceContext, setReplaceContext] = useState<any>(null);
   const [creatorInitialData, setCreatorInitialData] = useState<any>(null);
   const [createSection, setCreateSection] = useState<CreateSection>('song');
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   // Song Creator and LyricsChujai are sections of the one Create window
   // now; legacy tab ids from other views land in the right section.
@@ -170,42 +171,57 @@ const App: React.FC = () => {
       <Sidebar activeTab={activeTab} setActiveTab={navigate} onOpenVoice={() => setIsVoiceModalOpen(true)} />
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="h-14 flex items-center justify-between px-4 md:px-8 bg-[#0a0906]/85 backdrop-blur-md border-b border-amber-200/10 z-10 shrink-0">
-          <h2 className="font-['Oswald'] text-sm font-semibold tracking-[0.22em] uppercase text-amber-100/90">
-            {activeTab === 'create' ? 'Create' : activeTab === 'home' ? 'Discover' : activeTab.replace(/-/g, ' ')}
-          </h2>
-          <div className="flex items-center gap-3">
-            <span className="hidden sm:block text-[11px] font-bold text-amber-300 bg-amber-400/10 border border-amber-400/25 px-3 py-1.5 rounded-full">
-              250 credits
-            </span>
-            <button
-              onClick={() => setActiveTab('profile')}
-              className="w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-600 shadow-[0_0_15px_rgba(212,175,55,0.35)]"
-              title="Profile"
-            />
-          </div>
-        </header>
+        {activeTab !== 'create' && (
+          <header className="h-12 flex items-center justify-between px-4 md:px-8 border-b border-amber-200/10 shrink-0">
+            <h2 className="font-['Oswald'] text-sm font-semibold tracking-[0.22em] uppercase text-amber-100/90">
+              {activeTab === 'home' ? 'Discover' : activeTab.replace(/-/g, ' ')}
+            </h2>
+            <div className="flex items-center gap-3">
+              <span className="hidden sm:block text-[11px] font-bold text-amber-300 bg-amber-400/10 border border-amber-400/25 px-3 py-1.5 rounded-full">250 credits</span>
+              <button onClick={() => setActiveTab('profile')} className="w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-600" title="Profile" />
+            </div>
+          </header>
+        )}
 
-        {/* Mobile nav — sidebar is hidden below md */}
-        <nav className="md:hidden flex gap-1.5 px-3 py-2 overflow-x-auto custom-scrollbar border-b border-amber-200/10 shrink-0">
-          {[
-            ['create', 'Create'], ['__voice', '🎙️ Vocal Lab'], ['home', 'Home'], ['explore', 'Explore'],
-            ['studio', 'Studio'], ['stem-splitter', 'Stems'], ['browser', 'Sounds / Browser'],
-            ['library', 'Library'], ['hooks', 'Hooks'], ['notifications', 'Notifications'],
-            ['carplay', 'CarPlay'], ['scenes', 'Scenes'], ['covers', 'Covers'], ['remaster', 'Remaster'],
-            ['song-editor', 'Song Editor'], ['production-center', 'Chord Studio'], ['vision', 'Vision Cafe'],
-            ['video-editor', 'Video Editor'], ['album-creator', 'Album Art'], ['ai', 'Producer AI'],
-          ].map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => id === '__voice' ? setIsVoiceModalOpen(true) : navigate(id)}
-              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
-                activeTab === id ? 'bg-amber-400 text-black' : 'bg-white/5 text-zinc-300 border border-white/10'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        {/* Mobile nav — slim primary five; More holds every other tool */}
+        <nav className="md:hidden px-3 py-2 border-b border-amber-200/10 shrink-0">
+          <div className="flex gap-1.5 overflow-x-auto custom-scrollbar">
+            {[
+              ['home', 'Home'], ['explore', 'Explore'], ['create', 'Create'],
+              ['studio', 'Studio'], ['library', 'Library'], ['__more', mobileMoreOpen ? 'More ▴' : 'More ▾'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => id === '__more' ? setMobileMoreOpen(o => !o) : navigate(id)}
+                className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                  activeTab === id ? 'bg-amber-400 text-black' : 'bg-white/5 text-zinc-300 border border-white/10'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {mobileMoreOpen && (
+            <div className="flex gap-1.5 overflow-x-auto custom-scrollbar pt-2 animate-in fade-in">
+              {[
+                ['__voice', '🎙️ Vocal Lab — My Voices'], ['stem-splitter', 'Stems'], ['browser', 'Sounds / Browser'],
+                ['hooks', 'Hooks'], ['notifications', 'Notifications'], ['carplay', 'CarPlay'], ['scenes', 'Scenes'],
+                ['covers', 'Covers'], ['remaster', 'Remaster'], ['song-editor', 'Song Editor'],
+                ['production-center', 'Chord Studio'], ['vision', 'Vision Cafe'], ['video-editor', 'Video Editor'],
+                ['album-creator', 'Album Art'], ['ai', 'Labs / Producer AI'], ['radio', 'Radio'], ['profile', 'stephenshelton'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => id === '__voice' ? setIsVoiceModalOpen(true) : navigate(id)}
+                  className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                    activeTab === id ? 'bg-amber-400 text-black' : 'bg-white/5 text-zinc-300 border border-white/10'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </nav>
 
         <main className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-6 pb-32">

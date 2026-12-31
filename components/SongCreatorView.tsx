@@ -10,11 +10,13 @@ interface SongCreatorViewProps {
   };
   onPlay?: (title: string, artist: string, cover: string, audioUrl?: string) => void;
   onOpenLyricStudio?: () => void;
+  /** Increment to start generation (Simple Create hand-off). */
+  generateSignal?: number;
 }
 
 const SECTION_CHIPS = ['[Intro]', '[Verse 1]', '[Chorus]', '[Verse 2]', '[Bridge]', '[Drop]', '[Outro]'];
 
-const SongCreatorView: React.FC<SongCreatorViewProps> = ({ initialData, onPlay, onOpenLyricStudio }) => {
+const SongCreatorView: React.FC<SongCreatorViewProps> = ({ initialData, onPlay, onOpenLyricStudio, generateSignal = 0 }) => {
   // Live Active Queue of Generations & Saved Library Items
   const [localLibrary, setLocalLibrary] = useState<SavedSong[]>([]);
   const [activeQueueItems, setActiveQueueItems] = useState<any[]>([]);
@@ -493,6 +495,16 @@ const SongCreatorView: React.FC<SongCreatorViewProps> = ({ initialData, onPlay, 
   };
 
   // Quick tag insertion
+  // Simple Create hand-off: parent bumps generateSignal after prefilling.
+  const lastGenerateSignalRef = useRef(0);
+  useEffect(() => {
+    if (generateSignal > 0 && generateSignal !== lastGenerateSignalRef.current) {
+      lastGenerateSignalRef.current = generateSignal;
+      const t = setTimeout(() => { void handleGenerate(); }, 350);
+      return () => clearTimeout(t);
+    }
+  }, [generateSignal]);
+
   const handleInsertTag = (tag: string) => {
     setLyrics(prev => {
       if (!prev.trim()) return `${tag}\n`;
