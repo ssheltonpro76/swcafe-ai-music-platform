@@ -35,9 +35,9 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
 
   return (
     <aside className="hidden md:flex w-[230px] shrink-0 bg-[#0a0906] border-r border-amber-200/10 flex-col h-full text-zinc-300">
-      <div className="p-4 flex flex-col flex-1 min-h-0">
+      <div className="p-4 flex flex-col flex-1 min-h-0 overflow-y-auto custom-scrollbar">
         {/* Brand Header */}
-        <div className="flex justify-between items-center mb-5 px-2 select-none">
+        <div className="flex justify-between items-center mb-3 px-2 shrink-0 select-none">
           <div 
             onClick={() => setActiveTab('create')} 
             className="flex items-center gap-1.5 cursor-pointer"
@@ -51,7 +51,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
         </div>
 
         {/* Professional User Profile Card */}
-        <div className="mb-6 mx-1 bg-[#1a1a1e]/60 hover:bg-[#1a1a1e] border border-white/5 rounded-2xl p-3 flex items-center gap-3 transition-colors cursor-pointer group">
+        <div className="mb-3 mx-1 shrink-0 bg-[#1a1a1e]/60 hover:bg-[#1a1a1e] border border-white/5 rounded-2xl p-3 flex items-center gap-3 transition-colors cursor-pointer group">
           <div className="h-9 w-9 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-600 p-[2px]">
             <img 
               src="https://picsum.photos/seed/stephenshelton/100/100" 
@@ -68,13 +68,14 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
         </div>
 
         {/* Primary Action Buttons */}
-        <div className="space-y-1 mb-6">
+        <div className="space-y-0.5 mb-3 shrink-0">
           <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500 mb-2 px-3">Generate</p>
+          <button onClick={onOpenVoice} className="w-full flex items-center gap-3 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-600 text-black font-bold hover:opacity-90 transition-all"><span className="text-lg">🎙️</span><span className="text-sm tracking-tight">Vocal Lab — My Voices</span></button>
           {primaryNav.map(item => (
             <button
                key={item.id}
                onClick={() => setActiveTab(item.id)}
-               className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
+               className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl transition-all ${
                  activeTab === item.id 
                    ? 'bg-amber-400/15 text-amber-100 font-semibold border border-amber-400/30' 
                    : 'text-zinc-400 hover:text-white hover:bg-white/5'
@@ -98,7 +99,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
         </div>
 
         {/* Scrollable Advanced Tools Menu */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar pr-1 space-y-1 -mx-2 px-2 border-t border-white/5 pt-4">
+        <div className="shrink-0 space-y-0.5 border-t border-white/5 pt-3">
           <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500 mb-3 px-1">Studio Tools</p>
           {advancedNav.map(item => (
             <button
@@ -118,20 +119,10 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
           ))}
         </div>
 
-        {/* Voice Personality Action */}
-        <div className="mt-4 pt-4 border-t border-white/5 space-y-3">
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500 px-1">Studio Custom Sound</p>
-          <button 
-            onClick={onOpenVoice}
-            className="w-full bg-gradient-to-r from-amber-500 to-yellow-600 text-white font-bold py-2.5 rounded-full shadow-lg shadow-black/40 hover:opacity-90 active:scale-[0.99] transition-all text-[10px] uppercase tracking-widest"
-          >
-            🎙️ Vocal Lab
-          </button>
-        </div>
       </div>
       
       {/* SwCafe Credits & Storage Module */}
-      <div className="p-6 border-t border-white/5 bg-[#0a0906]">
+      <div className="p-3 shrink-0 border-t border-white/5 bg-[#0a0906]">
         <div className="bg-[#131316] rounded-xl p-3.5 border border-white/5 space-y-2">
           <div className="flex justify-between items-center text-[9px] font-bold text-zinc-400 uppercase">
             <span>Daily Credits</span>

@@ -189,13 +189,16 @@ const App: React.FC = () => {
         {/* Mobile nav — sidebar is hidden below md */}
         <nav className="md:hidden flex gap-1.5 px-3 py-2 overflow-x-auto custom-scrollbar border-b border-amber-200/10 shrink-0">
           {[
-            ['create', 'Create'], ['home', 'Home'],
-            ['studio', 'Studio'], ['stem-splitter', 'Stems'], ['browser', 'Sounds'],
-            ['library', 'Library'],
+            ['create', 'Create'], ['__voice', '🎙️ Vocal Lab'], ['home', 'Home'], ['explore', 'Explore'],
+            ['studio', 'Studio'], ['stem-splitter', 'Stems'], ['browser', 'Sounds / Browser'],
+            ['library', 'Library'], ['hooks', 'Hooks'], ['notifications', 'Notifications'],
+            ['carplay', 'CarPlay'], ['scenes', 'Scenes'], ['covers', 'Covers'], ['remaster', 'Remaster'],
+            ['song-editor', 'Song Editor'], ['production-center', 'Chord Studio'], ['vision', 'Vision Cafe'],
+            ['video-editor', 'Video Editor'], ['album-creator', 'Album Art'], ['ai', 'Producer AI'],
           ].map(([id, label]) => (
             <button
               key={id}
-              onClick={() => navigate(id)}
+              onClick={() => id === '__voice' ? setIsVoiceModalOpen(true) : navigate(id)}
               className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
                 activeTab === id ? 'bg-amber-400 text-black' : 'bg-white/5 text-zinc-300 border border-white/10'
               }`}
