@@ -219,7 +219,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [bpm, setBpm] = useState(101);
+  const [bpm, setBpm] = useState(120);
   const [timeSignature, setTimeSignature] = useState('4/4');
   const [speed, setSpeed] = useState(1);
   const [masterVolume, setMasterVolume] = useState(80);
@@ -264,9 +264,16 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
 
   // --- Musical typing ---
   const [typingOn, setTypingOn] = useState(false);
-  const [mixerOpen, setMixerOpen] = useState(true);
+  const [mixerOpen, setMixerOpen] = useState(() => { try { return localStorage.getItem('swcafe-mixer-open') !== '0'; } catch { return true; } });
+  const toggleMixer = () => setMixerOpen(prev => { try { localStorage.setItem('swcafe-mixer-open', prev ? '0' : '1'); } catch { /* session only */ } return !prev; });
+  const [browserSearch, setBrowserSearch] = useState('');
+  const [browserCat, setBrowserCat] = useState('Loops & One-Shots');
+  const [browserTab, setBrowserTab] = useState<'Loops' | 'One-Shots'>('Loops');
+  const [quantize, setQuantize] = useState('Off');
+  const [qSwing, setQSwing] = useState(50);
   const [snapOn, setSnapOn] = useState(true);
-  const [leftOpen, setLeftOpen] = useState(true);
+  const [leftOpen, setLeftOpen] = useState(() => { try { return localStorage.getItem('swcafe-browser-open') !== '0'; } catch { return true; } });
+  const toggleBrowser = () => setLeftOpen(prev => { try { localStorage.setItem('swcafe-browser-open', prev ? '0' : '1'); } catch { /* session only */ } return !prev; });
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [arpOn, setArpOn] = useState(false);
   const [chordOn, setChordOn] = useState(false);
@@ -631,7 +638,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     setLoadedSong(song);
     setCurrentTime(0);
     setDuration(0);
-    const master: Lane = { id: 'master', name: 'Master Mix', color: '#f97316', kind: 'master', audioUrl: song.audioUrl, volume: 90, pan: 0, muted: false, solo: false, ...defaultClipProps() };
+    const master: Lane = { id: 'master', name: 'Master Mix', color: '#d4af37', kind: 'master', audioUrl: song.audioUrl, volume: 90, pan: 0, muted: false, solo: false, ...defaultClipProps() };
     setLanes([master]);
     setSelectedLaneId('master');
     setLoopOn(false); setLoopStart(0); setLoopEnd(0);
@@ -950,7 +957,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   };
 
   const addMidiTrack = () => {
-    const lane: MidiLane = { id: `midi-${Date.now()}`, name: `MIDI Track ${midiLanes.length + 1}`, color: LANE_COLORS[(lanes.length + midiLanes.length) % LANE_COLORS.length], notes: [], volume: 85, pan: 0, muted: false, solo: false, hidden: false, effects: [] };
+    const lane: MidiLane = { id: `midi-${Date.now()}`, name: `Inst ${midiLanes.length + 1}`, color: LANE_COLORS[(lanes.length + midiLanes.length) % LANE_COLORS.length], notes: [], volume: 85, pan: 0, muted: false, solo: false, hidden: false, effects: [] };
     setMidiLanes(prev => [...prev, lane]); setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); setEditingMidiLaneId(lane.id);
     showToast('MIDI track added — click the piano-roll grid to add notes (synth preview voice).');
   };
@@ -1421,15 +1428,16 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           >
             <span className="flex items-center gap-1"><Keyboard size={10} /> Keys</span>
           </button>
-          {[['Snap',snapOn,()=>setSnapOn(!snapOn),'Snap ruler clicks to the nearest beat'],['Mixer',mixerOpen,()=>setMixerOpen(!mixerOpen),'Show/hide the mixer'],['Library',leftOpen,()=>setLeftOpen(!leftOpen),'Show/hide session + generate'],['Inspector',inspectorOpen,()=>setInspectorOpen(!inspectorOpen),'Show/hide channel inspector']].map(([label,on,fn,title]) => (
+          {[['Snap',snapOn,()=>setSnapOn(!snapOn),'Snap ruler clicks to the nearest beat'],['Mixer',mixerOpen,toggleMixer,'Collapse/expand the mixer'],['Browser',leftOpen,toggleBrowser,'Collapse/expand Browser (loops, session, generate)'],['Inspector',inspectorOpen,()=>setInspectorOpen(!inspectorOpen),'Show/hide channel inspector']].map(([label,on,fn,title]) => (
             <button key={label as string} onClick={fn as () => void} title={title as string} className={`hidden md:block px-2.5 py-1 rounded-full text-[9px] font-black uppercase border backdrop-blur-md transition-colors ${on ? 'bg-amber-400/15 text-amber-200 border-amber-400/30' : 'bg-white/[0.05] border-white/10 text-zinc-500 hover:text-zinc-200'}`}>{label as string}</button>
           ))}
-          <div className="hidden sm:flex bg-white/[0.06] backdrop-blur-md rounded-full border border-white/10 py-1 px-2.5 items-center gap-2">
-            <span className="text-[11px] font-mono text-amber-200 font-extrabold tabular-nums">{fmtTime(currentTime)}</span>
-            <span className="text-zinc-600 text-[10px]">/</span>
-            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{fmtTime(duration)}</span>
-            <div className="h-3 w-px bg-white/10"></div>
-            <span className="text-[11px] font-mono text-amber-300 font-extrabold tabular-nums">{barBeat(currentTime, bpm, beatsPerBar)}</span>
+          {/* LCD — timecode · bar/beat · tempo · signature, like Stephen's Logic shot */}
+          <div className="hidden sm:flex bg-black/60 backdrop-blur-xl rounded-xl border border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,.08),0_0_18px_rgba(212,175,55,.12)] py-1 px-3 items-center gap-3" title="Transport LCD: timecode, bar.beat, tempo, time signature">
+            <span className="text-[15px] leading-none font-mono text-amber-100 font-extrabold tabular-nums tracking-tight">{`01:${String(Math.floor(currentTime/60)).padStart(2,'0')}:${String(Math.floor(currentTime%60)).padStart(2,'0')}.${String(Math.floor((currentTime%1)*100)).padStart(2,'0')}`}</span>
+            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{barBeat(currentTime, bpm, beatsPerBar)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest">bar.beat</span></span>
+            <span className="text-[13px] leading-none font-mono text-amber-200 font-extrabold tabular-nums">{bpm.toFixed(4)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest font-sans">Keep Tempo</span></span>
+            <span className="text-[13px] leading-none font-mono text-zinc-200 font-bold">{timeSignature}<span className="block text-[8px] text-zinc-500">/16</span></span>
+            <span className="text-[8px] font-mono text-zinc-500 leading-tight">No In<br/>No Out</span>
           </div>
         </div>
 
@@ -1466,13 +1474,34 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       <div className="flex-1 flex overflow-hidden min-h-0 relative">
 
         {/* LEFT: SOURCE + GENERATE */}
+        {!leftOpen && (
+          <button onClick={toggleBrowser} aria-expanded={false} title="Expand Browser — loops, session songs, generate" className="w-9 border-r border-amber-400/20 bg-white/[0.045] backdrop-blur-xl shrink-0 flex flex-col items-center py-3 gap-3 hover:bg-amber-400/10 transition-colors z-30">
+            <span className="text-amber-300 text-xs">▸</span>
+            <span className="text-[9px] font-black uppercase tracking-[0.3em] text-amber-200" style={{writingMode:'vertical-rl'}}>Browser · Loops</span>
+          </button>
+        )}
         {leftOpen && (<div className="w-[262px] border-r border-white/10 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
           <div className="flex-1 overflow-y-auto p-3.5 space-y-5 custom-scrollbar">
             <div className="space-y-2">
+              <div className="flex items-center justify-between"><button onClick={toggleBrowser} aria-expanded={true} title="Collapse Browser" className="flex items-center gap-1.5"><span className="text-amber-300 text-[10px]">▾</span><span className="text-[11px] font-black uppercase tracking-[0.2em] text-amber-100">Browser</span></button><span className="text-[8px] font-mono text-zinc-500">{library.length} items · Collapse</span></div>
+              <input type="search" value={browserSearch} onChange={e=>setBrowserSearch(e.target.value)} placeholder="🔍 Search" className="w-full bg-black/40 backdrop-blur-md border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-zinc-200 outline-none focus:border-amber-400/50" />
+              <div className="grid grid-cols-[104px_1fr] gap-2">
+                <div className="space-y-0.5">
+                  {['All','Loops & One-Shots','Instruments','Effects','Plug-in Presets','Sound Library'].map(c=>(
+                    <button key={c} onClick={()=>{setBrowserCat(c); if(c==='Instruments') addMidiTrack(); if(c==='Effects'||c==='Plug-in Presets'){setInspectorOpen(true); setInspectorTab('channel');}}} className={`w-full text-left px-2 py-1 rounded-md text-[10px] font-bold ${browserCat===c?'bg-amber-400/20 text-amber-100 border border-amber-400/30':'text-zinc-400 hover:bg-white/5 border border-transparent'}`}>{c}</button>
+                  ))}
+                </div>
+                <div className="space-y-2">
+                  <div className="flex rounded-full bg-black/40 border border-white/10 p-0.5">{(['Loops','One-Shots'] as const).map(t=><button key={t} onClick={()=>setBrowserTab(t)} className={`flex-1 py-1 rounded-full text-[9px] font-black ${browserTab===t?'bg-gradient-to-r from-amber-200 to-[#d4af37] text-black':'text-zinc-400'}`}>{t}</button>)}</div>
+                  <p className="text-[9px] text-zinc-500 leading-snug">{browserCat==='Instruments'?'Added a new Inst track — synth preview voice, edit it in the piano roll.':browserCat==='Effects'||browserCat==='Plug-in Presets'?'Effects live in the Inspector rack on the selected track (real Web Audio inserts).':`${browserTab} browse your saved songs below. No separate loop/one-shot pack is connected yet — nothing here is faked.`}</p>
+                </div>
+              </div>
+            </div>
+            <div className="space-y-2 border-t border-white/5 pt-4">
               <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">Session — Load a Song</span>
               {library.length === 0 && <p className="text-[11px] text-zinc-500">Your library is empty. Generate a track below.</p>}
               <div className="space-y-1 max-h-44 overflow-y-auto custom-scrollbar pr-1">
-                {library.map(song => {
+                {library.filter(song => !browserSearch || `${song.title} ${song.genre}`.toLowerCase().includes(browserSearch.toLowerCase())).map(song => {
                   const isLoaded = loadedSong?.id === song.id;
                   return (
                     <button
@@ -1755,7 +1784,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }}
                   onDoubleClick={() => { setSelectedLaneId(lane.id); setClipPanelOpen(true); }}
                   onContextMenu={(e) => { e.preventDefault(); setSelectedLaneId(lane.id); setRenamingLaneId(lane.id); setRenameText(lane.name); }}
-                  className={`h-20 border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
+                  className={`h-24 border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
                   title="Double-click for Clip Settings · Right-click to rename"
                 >
                   <div className={`w-[168px] h-full border-r border-white/5 flex flex-col justify-center px-3 gap-1 shrink-0 select-none ${isSelected ? 'bg-white/[0.06] backdrop-blur-md' : 'bg-white/[0.02]'}`}>
@@ -1808,6 +1837,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                       />
                       <span className="text-[8px] font-mono text-zinc-500 w-7 text-right">{lane.volume}%</span>
                     </div>
+                    <div className="flex gap-1"><span className="text-[8px] font-mono text-zinc-600 self-center mr-1">M S R I</span><button disabled title="Record-arm: audio recording input is not connected yet" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed">R</button><button disabled title="Input monitoring: no live input is connected yet" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed">I</button></div>
                   </div>
                   <div className="flex-1 relative bg-black/25 overflow-hidden h-full" style={gridBg} data-lane-wave onClick={seekFromRuler}>
                     <span className="absolute top-1 left-2 z-10 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/50 border border-white/10 backdrop-blur-md" style={{ color: lane.color }}>{lane.name} · audio clip</span>
@@ -1873,7 +1903,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   key={lane.id}
                   onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }}
                   onDoubleClick={() => setEditingMidiLaneId(lane.id)}
-                  className={`h-20 border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
+                  className={`h-24 border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
                   title="MIDI lane — double-click to open the piano roll"
                 >
                   <div className={`w-[168px] h-full border-r border-white/5 flex flex-col justify-center px-3 gap-1 shrink-0 select-none ${isSelected ? 'bg-white/[0.06] backdrop-blur-md' : 'bg-white/[0.02]'}`}>
@@ -1908,6 +1938,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                       />
                       <span className="text-[8px] font-mono text-zinc-500 w-7 text-right">{lane.volume}%</span>
                     </div>
+                    <div className="flex gap-1"><span className="text-[8px] font-mono text-zinc-600 self-center mr-1">M S R I</span><button disabled title="Record-arm: MIDI recording is not connected yet (controller plays live only)" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed">R</button><button disabled title="Input monitoring: connect a MIDI controller below to play live" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed">I</button></div>
                     <div className="flex items-center gap-1">
                       <button
                         onClick={(e) => { e.stopPropagation(); setEditingMidiLaneId(editingMidiLaneId === lane.id ? null : lane.id); }}
@@ -2083,6 +2114,22 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           <div className="flex-1 overflow-y-auto p-3.5 space-y-4 custom-scrollbar">
             {inspectorTab === 'channel' && (
               <>
+                <div className="space-y-2 bg-black/30 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5">
+                  <span className="text-[10px] font-black text-zinc-300 uppercase tracking-widest block">Region Defaults: MIDI</span>
+                  <label className="flex items-center justify-between text-[10px] text-zinc-400">Quantize
+                    <select value={quantize} onChange={e=>{setQuantize(e.target.value); setSnapOn(e.target.value!=='Off');}} className="bg-white/[0.06] border border-white/10 rounded px-1.5 py-1 text-[10px] font-mono text-amber-200 outline-none"><option>Off</option><option>1/4</option><option>1/8</option><option>1/16</option></select>
+                  </label>
+                  <label className="flex items-center justify-between text-[10px] text-zinc-400">Q-Swing <span className="font-mono text-zinc-300">{qSwing} %</span></label>
+                  <input type="range" min="0" max="100" value={qSwing} onChange={e=>setQSwing(parseInt(e.target.value))} className="w-full accent-[#d4af37] h-1 cursor-pointer" />
+                  <p className="text-[8px] text-zinc-600 leading-snug">Quantize sets ruler snap. Q-Swing is stored for the session only — swing is not applied to notes yet. Piano-roll Quantize 1/4 edits notes for real.</p>
+                  <div className="border-t border-white/5 pt-2 space-y-1.5">
+                    <span className="text-[10px] font-black text-zinc-300 uppercase tracking-widest block">Track: {fxTarget?.name || '—'}</span>
+                    <div className="flex items-center justify-between text-[10px] text-zinc-400"><span>Color</span><span className="flex gap-1">{LANE_COLORS.map(c=><button key={c} title="Set track color" onClick={()=>{if(selectedLane)updateLane(selectedLane.id,{color:c}); else if(selectedMidiLaneId)updateMidiLane(selectedMidiLaneId,{color:c});}} className="w-4 h-4 rounded" style={{background:c}} />)}</span></div>
+                    <div className="flex justify-between text-[10px] text-zinc-400"><span>Icon</span><span>{selectedLane?'♪ audio':'🎹 MIDI'}</span></div>
+                    <div className="flex justify-between text-[10px] text-zinc-400"><span>Default Region Type</span><span className="font-mono">{selectedLane?'Audio':'MIDI'}</span></div>
+                    <div className="flex justify-between text-[10px] text-zinc-400"><span>Delay</span><span className="font-mono">0.0 ms</span></div>
+                  </div>
+                </div>
                 {selectedLane ? (
                   <div className="space-y-3 bg-white/[0.05] backdrop-blur-xl border border-white/5 rounded-2xl p-3.5">
                     <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest block font-mono">Channel Strip — {selectedLane.name}</span>
@@ -2262,17 +2309,19 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       </div>
 
       {/* MIXER — real faders/pan/mute/solo for every track + master */}
-      {mixerOpen && (
-        <div className="shrink-0 border-t border-white/10 bg-white/[0.05] backdrop-blur-2xl px-3 py-2 z-40">
-          <div className="flex items-center gap-2 mb-1.5">
+      {(
+        <div className="shrink-0 border-t border-amber-400/20 bg-white/[0.05] backdrop-blur-2xl px-3 py-2 z-40">
+          <button onClick={toggleMixer} aria-expanded={mixerOpen} title={mixerOpen?'Collapse mixer':'Expand mixer'} className="w-full flex items-center gap-2 mb-1.5 text-left">
+            <span className="text-amber-300 text-[10px]">{mixerOpen?'▾':'▸'}</span>
             <span className="text-[9px] font-black uppercase tracking-[0.25em] text-amber-200">Mixer</span>
-            <span className="text-[9px] text-zinc-500">Faders, pan, mute & solo are live on the mix bus. No level meters yet — fader position only.</span>
-            <button onClick={() => setMixerOpen(false)} className="ml-auto text-zinc-500 hover:text-white text-xs" title="Hide mixer">✕</button>
-          </div>
+            <span className="text-[9px] text-zinc-500">{mixerOpen?'Faders, pan, mute & solo are live on the mix bus. No level meters yet — fader position only.':`${lanes.length+midiLanes.length} tracks + Stereo Out / Master — tap to expand`}</span>
+            <span className="ml-auto text-[9px] font-black uppercase text-zinc-400">{mixerOpen?'Collapse':'Expand'}</span>
+          </button>
+          {mixerOpen && (<>
           <div className="flex gap-2 overflow-x-auto custom-scrollbar pb-1">
             {lanes.map(lane => (
               <div key={lane.id} onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }} className={`w-[92px] shrink-0 rounded-2xl border backdrop-blur-xl px-2 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`}>
-                <span className="text-[8px] font-black uppercase tracking-wider text-zinc-500">Audio</span>
+                <span className="text-[8px] font-black uppercase tracking-wider text-zinc-500">Input · Audio FX</span>
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
                 <div className="h-[104px] flex items-center justify-center"><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[96px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader`} /></div>
                 <span className="text-[9px] font-mono text-zinc-400">{lane.volume}%</span>
@@ -2286,7 +2335,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             ))}
             {midiLanes.map(lane => (
               <div key={lane.id} onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }} onDoubleClick={() => setEditingMidiLaneId(lane.id)} className={`w-[92px] shrink-0 rounded-2xl border backdrop-blur-xl px-2 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedMidiLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`} title="Double-click to open piano roll">
-                <span className="text-[8px] font-black uppercase tracking-wider text-zinc-500">MIDI</span>
+                <span className="text-[8px] font-black uppercase tracking-wider text-zinc-500">MIDI FX · Inst</span>
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
                 <div className="h-[104px] flex items-center justify-center"><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[96px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader`} /></div>
                 <span className="text-[9px] font-mono text-zinc-400">{lane.volume}%</span>
@@ -2306,7 +2355,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               <span className="text-[8px] text-zinc-500 text-center leading-tight">Bounce Mix exports this bus</span>
             </div>
             {lanes.length === 0 && midiLanes.length === 0 && <p className="text-[11px] text-zinc-500 self-center px-2">No tracks yet — load a song, add an audio lane, or add a MIDI track.</p>}
-          </div>
+          </div></>)}
         </div>
       )}
 
