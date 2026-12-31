@@ -25,6 +25,7 @@ import ReplaceSectionView from './components/ReplaceSectionView';
 import { ProfileView } from './components/ProfileView';
 import { CarPlayView } from './components/CarPlayView';
 import { VoicePersona, DEFAULT_PERSONAS } from './constants';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 
 const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState('create');
@@ -34,6 +35,13 @@ const App: React.FC = () => {
   const [creatorInitialData, setCreatorInitialData] = useState<any>(null);
   const [createSection, setCreateSection] = useState<CreateSection>('song');
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  // Mobile nav collapses to a slim handle bar; choice is remembered.
+  const [mobileNavCollapsed, setMobileNavCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('swcafe-mobile-nav-collapsed-v1') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('swcafe-mobile-nav-collapsed-v1', mobileNavCollapsed ? '1' : '0'); } catch { /* private mode */ }
+  }, [mobileNavCollapsed]);
 
   // Song Creator and LyricsChujai are sections of the one Create window
   // now; legacy tab ids from other views land in the right section.
@@ -183,9 +191,31 @@ const App: React.FC = () => {
           </header>
         )}
 
-        {/* Mobile nav — slim primary five; More holds every other tool */}
+        {/* Mobile nav — slim primary five; More holds every other tool.
+            Collapsible to a slim handle bar (choice remembered). */}
+        {mobileNavCollapsed ? (
+          <button
+            onClick={() => setMobileNavCollapsed(false)}
+            aria-label="Show navigation"
+            title="Show navigation — Home, Explore, Create, Studio, Library"
+            className="md:hidden shrink-0 flex items-center justify-between px-4 py-1.5 border-b border-amber-200/10 bg-[#14110a] text-amber-200"
+          >
+            <span className="text-[11px] font-extrabold tracking-[0.14em] uppercase font-['Oswald']">SwCafe</span>
+            <span className="flex items-center gap-1 text-[11px] font-bold capitalize">
+              {activeTab.replace(/-/g, ' ')} <ChevronDown size={14} />
+            </span>
+          </button>
+        ) : (
         <nav className="md:hidden px-3 py-2 border-b border-amber-200/10 shrink-0">
           <div className="flex gap-1.5 overflow-x-auto custom-scrollbar">
+            <button
+              onClick={() => setMobileNavCollapsed(true)}
+              aria-label="Collapse navigation"
+              title="Collapse navigation"
+              className="shrink-0 w-8 flex items-center justify-center rounded-full bg-white/5 text-zinc-300 border border-white/10"
+            >
+              <ChevronUp size={15} />
+            </button>
             {[
               ['home', 'Home'], ['explore', 'Explore'], ['create', 'Create'],
               ['studio', 'Studio'], ['library', 'Library'], ['__more', mobileMoreOpen ? 'More ▴' : 'More ▾'],
@@ -223,6 +253,7 @@ const App: React.FC = () => {
             </div>
           )}
         </nav>
+        )}
 
         <main className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-6 pb-32">
           {renderContent()}

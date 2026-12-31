@@ -1,5 +1,8 @@
-import React, { useState } from 'react';
-import { Home, Compass, Sparkles, SlidersHorizontal, Library, Gift, FlaskConical, Bell, MoreHorizontal, ChevronDown } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Home, Compass, Sparkles, SlidersHorizontal, Library, Gift, FlaskConical, Bell,
+  MoreHorizontal, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft,
+} from 'lucide-react';
 
 interface SidebarProps {
   activeTab: string;
@@ -7,14 +10,37 @@ interface SidebarProps {
   onOpenVoice: () => void;
 }
 
+type NavState = 'full' | 'rail' | 'hidden';
+const NAV_KEY = 'swcafe-nav-collapsed-v1';
+
 /**
  * Clean slim nav (Dec 30, 2026, per Stephen's reference photo):
  * Home / Explore / Create / Studio / Library + profile up top;
  * Earn credits / Labs / Notifications / More pinned at the bottom.
  * Every other tool lives behind More so nothing is lost, just tucked.
+ *
+ * Collapsible (Stephen, Dec 30, 2026): full 208px → slim icon rail →
+ * fully hidden with an expand handle on the left edge. The choice is
+ * remembered in localStorage. In rail mode every tool stays reachable:
+ * icons carry tooltips and More opens a labelled flyout.
  */
 const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice }) => {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [navState, setNavState] = useState<NavState>(() => {
+    try {
+      const saved = localStorage.getItem(NAV_KEY);
+      return saved === 'rail' || saved === 'hidden' ? saved : 'full';
+    } catch {
+      return 'full';
+    }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem(NAV_KEY, navState); } catch { /* private mode */ }
+    if (navState === 'hidden') setMoreOpen(false);
+  }, [navState]);
+
+  const rail = navState === 'rail';
 
   const primary = [
     { id: 'home', label: 'Home', icon: Home },
@@ -43,71 +69,145 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
   ];
 
   const row = (active: boolean) =>
-    `w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm transition-colors text-left ${
-      active ? 'bg-amber-400/15 text-amber-100 font-semibold' : 'text-zinc-400 hover:text-white hover:bg-white/5'
-    }`;
+    rail
+      ? `w-10 h-10 mx-auto flex items-center justify-center rounded-full transition-colors ${
+          active ? 'bg-amber-400/15 text-amber-100' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+        }`
+      : `w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm transition-colors text-left ${
+          active ? 'bg-amber-400/15 text-amber-100 font-semibold' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+        }`;
+
+  const moreList = (
+    <>
+      {moreTools.map(t => (
+        <button
+          key={t.id}
+          onClick={() => { setMoreOpen(false); t.id === '__voice' ? onOpenVoice() : setActiveTab(t.id); }}
+          className={`w-full text-left px-3.5 py-2 rounded-full text-[13px] whitespace-nowrap transition-colors ${
+            activeTab === t.id ? 'bg-amber-400/15 text-amber-100 font-semibold' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+          }`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </>
+  );
+
+  // Fully collapsed: just an expand handle on the left edge.
+  if (navState === 'hidden') {
+    return (
+      <button
+        onClick={() => setNavState('full')}
+        title="Show navigation — Home, Explore, Create, Studio, Library"
+        aria-label="Show navigation"
+        className="hidden md:flex fixed left-0 top-1/2 -translate-y-1/2 z-40 w-5 h-24 items-center justify-center rounded-r-xl bg-[#14110a] border border-l-0 border-amber-200/25 text-amber-300 hover:bg-amber-400/15 hover:w-6 transition-all shadow-lg shadow-black/50"
+      >
+        <ChevronRight size={16} />
+      </button>
+    );
+  }
 
   return (
-    <aside className="hidden md:flex w-[208px] shrink-0 bg-[#0a0906] border-r border-amber-200/10 flex-col h-full text-zinc-300">
-      <div className="px-5 pt-6 pb-4 shrink-0">
+    <aside
+      className={`hidden md:flex ${rail ? 'w-[60px]' : 'w-[208px]'} shrink-0 bg-[#0a0906] border-r border-amber-200/10 flex-col h-full text-zinc-300 relative transition-[width] duration-200`}
+    >
+      <div className={`${rail ? 'px-2' : 'px-5'} pt-6 pb-4 shrink-0 flex items-center ${rail ? 'flex-col gap-2' : 'justify-between'}`}>
         <button onClick={() => setActiveTab('create')} className="flex items-center gap-1.5" title="SwCafe — Songwriters Cafe">
-          <span className="text-[22px] font-extrabold tracking-[0.12em] text-white uppercase font-['Oswald']">SwCafe</span>
+          {rail ? (
+            <span className="text-[20px] font-extrabold text-white uppercase font-['Oswald']">S</span>
+          ) : (
+            <span className="text-[22px] font-extrabold tracking-[0.12em] text-white uppercase font-['Oswald']">SwCafe</span>
+          )}
           <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
         </button>
+        {rail ? (
+          <button
+            onClick={() => setNavState('full')}
+            title="Expand navigation"
+            aria-label="Expand navigation"
+            className="w-8 h-8 flex items-center justify-center rounded-full text-zinc-400 hover:text-amber-200 hover:bg-white/5 transition-colors"
+          >
+            <ChevronRight size={16} />
+          </button>
+        ) : (
+          <button
+            onClick={() => setNavState('rail')}
+            title="Collapse navigation to icons"
+            aria-label="Collapse navigation"
+            className="w-8 h-8 flex items-center justify-center rounded-full text-zinc-500 hover:text-amber-200 hover:bg-white/5 transition-colors"
+          >
+            <ChevronLeft size={16} />
+          </button>
+        )}
       </div>
 
-      <nav className="px-3 space-y-1 shrink-0">
+      <nav className={`${rail ? 'px-2' : 'px-3'} space-y-1 shrink-0`}>
         {primary.map(item => (
-          <button key={item.id} onClick={() => setActiveTab(item.id)} className={row(activeTab === item.id)}>
+          <button
+            key={item.id}
+            onClick={() => setActiveTab(item.id)}
+            className={row(activeTab === item.id)}
+            title={rail ? item.label : undefined}
+            aria-label={item.label}
+          >
             <item.icon size={18} className={activeTab === item.id ? 'text-amber-300' : 'text-zinc-500'} />
-            {item.label}
+            {!rail && item.label}
           </button>
         ))}
-        <button onClick={() => setActiveTab('profile')} className={row(activeTab === 'profile')}>
+        <button
+          onClick={() => setActiveTab('profile')}
+          className={row(activeTab === 'profile')}
+          title={rail ? 'stephenshelton — Profile' : undefined}
+          aria-label="Profile"
+        >
           <img
             src="https://picsum.photos/seed/stephenshelton/100/100"
             alt=""
             className="w-[18px] h-[18px] rounded-full object-cover ring-1 ring-amber-400/50"
             referrerPolicy="no-referrer"
           />
-          <span className="truncate">stephenshelton</span>
+          {!rail && <span className="truncate">stephenshelton</span>}
         </button>
       </nav>
 
       <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 py-2">
-        {moreOpen && (
-          <div className="space-y-0.5 border-t border-white/5 pt-2 animate-in fade-in">
-            {moreTools.map(t => (
-              <button
-                key={t.id}
-                onClick={() => (t.id === '__voice' ? onOpenVoice() : setActiveTab(t.id))}
-                className={`w-full text-left px-3.5 py-2 rounded-full text-[13px] transition-colors ${
-                  activeTab === t.id ? 'bg-amber-400/15 text-amber-100 font-semibold' : 'text-zinc-400 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+        {!rail && moreOpen && (
+          <div className="space-y-0.5 border-t border-white/5 pt-2 animate-in fade-in">{moreList}</div>
         )}
       </div>
 
-      <div className="px-3 pb-5 pt-2 space-y-1 shrink-0 border-t border-white/5">
-        <button onClick={() => setActiveTab('notifications')} className={row(false)}>
-          <Gift size={18} className="text-zinc-500" /> Earn credits
-          <span className="ml-auto text-[11px] font-bold text-amber-300">250</span>
+      <div className={`${rail ? 'px-2' : 'px-3'} pb-5 pt-2 space-y-1 shrink-0 border-t border-white/5`}>
+        <button onClick={() => setActiveTab('notifications')} className={row(false)} title={rail ? 'Earn credits — 250' : undefined} aria-label="Earn credits">
+          <Gift size={18} className="text-zinc-500" />
+          {!rail && <>Earn credits<span className="ml-auto text-[11px] font-bold text-amber-300">250</span></>}
         </button>
-        <button onClick={() => setActiveTab('ai')} className={row(activeTab === 'ai')}>
-          <FlaskConical size={18} className="text-zinc-500" /> Labs
+        <button onClick={() => setActiveTab('ai')} className={row(activeTab === 'ai')} title={rail ? 'Labs' : undefined} aria-label="Labs">
+          <FlaskConical size={18} className="text-zinc-500" /> {!rail && 'Labs'}
         </button>
-        <button onClick={() => setActiveTab('notifications')} className={row(activeTab === 'notifications')}>
-          <Bell size={18} className="text-zinc-500" /> Notifications
+        <button onClick={() => setActiveTab('notifications')} className={row(activeTab === 'notifications')} title={rail ? 'Notifications' : undefined} aria-label="Notifications">
+          <Bell size={18} className="text-zinc-500" /> {!rail && 'Notifications'}
         </button>
-        <button onClick={() => setMoreOpen(o => !o)} className={row(moreOpen)} aria-expanded={moreOpen}>
-          <MoreHorizontal size={18} className="text-zinc-500" /> More
-          <ChevronDown size={15} className={`ml-auto transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
+        <button onClick={() => setMoreOpen(o => !o)} className={row(moreOpen)} aria-expanded={moreOpen} title={rail ? 'More tools' : undefined} aria-label="More tools">
+          <MoreHorizontal size={18} className="text-zinc-500" />
+          {!rail && <>More<ChevronDown size={15} className={`ml-auto transition-transform ${moreOpen ? 'rotate-180' : ''}`} /></>}
+        </button>
+        <button
+          onClick={() => setNavState('hidden')}
+          className={row(false)}
+          title={rail ? 'Hide navigation completely' : undefined}
+          aria-label="Hide navigation completely"
+        >
+          <ChevronsLeft size={18} className="text-zinc-500" /> {!rail && 'Hide nav'}
         </button>
       </div>
+
+      {/* Rail mode: More opens a labelled flyout so every tool stays reachable */}
+      {rail && moreOpen && (
+        <div className="absolute left-[64px] bottom-4 z-40 w-60 max-h-[70vh] overflow-y-auto custom-scrollbar rounded-2xl bg-[#14110a] border border-amber-200/20 shadow-2xl shadow-black/60 p-2 space-y-0.5 animate-in fade-in">
+          <div className="px-3.5 py-1.5 text-[10px] font-bold tracking-[0.18em] uppercase text-amber-200/60">More tools</div>
+          {moreList}
+        </div>
+      )}
     </aside>
   );
 };
