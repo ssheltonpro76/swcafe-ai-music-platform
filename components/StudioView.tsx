@@ -2099,7 +2099,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       )}
 
       {/* MENU BAR — mirrors the picture's top strip, SwCafe's own actions */}
-      <div className="h-6 bg-black/70 backdrop-blur-xl border-b border-white/5 flex items-center gap-4 px-3 z-40 shrink-0 text-[11px] text-zinc-300">
+      <div className="min-h-6 bg-black/70 backdrop-blur-xl border-b border-white/5 flex items-center gap-4 px-3 z-40 shrink-0 text-[11px] text-zinc-300 overflow-x-auto whitespace-nowrap custom-scrollbar">
         <span className="font-black text-amber-200">☕ SwCafe Studio</span>
         <button onClick={() => void bounceMix()} title="File — bounce the mix to WAV" className="hover:text-amber-200">File</button>
         <button onClick={() => setTypingOn(!typingOn)} title="Edit — musical typing keyboard" className="hover:text-amber-200">Edit</button>
@@ -2110,20 +2110,20 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         <button onClick={() => setPanel(panel === 'learn' ? null : 'learn')} title="Learn — beginner guide, shortcuts, glossary" className="hover:text-amber-200 font-bold text-amber-200/90">🎓 Learn</button>
         <button onClick={() => setPanel(panel === 'sequencer' ? null : 'sequencer')} title="Step Sequencer — build a drum pattern" className="hover:text-amber-200 font-bold text-amber-200/90">🥁 Sequencer</button>
         <button onClick={() => setPanel(panel === 'project' ? null : 'project')} title="Project — save, load, export, stems" className="hover:text-amber-200 font-bold text-amber-200/90">💾 Project</button>
-        <span className="ml-auto text-[10px] text-zinc-500 truncate">{loadedSong ? loadedSong.title : 'Untitled — Tracks'}</span>
+        <span className="ml-auto pl-4 text-[10px] text-zinc-500 truncate max-w-[180px] shrink-0">{loadedSong ? loadedSong.title : 'Untitled — Tracks'}</span>
       </div>
       {/* CONTROL BAR — transport left, LCD dead-center like the picture */}
-      <div className="h-[58px] relative bg-white/[0.045] backdrop-blur-xl border-b border-white/5 flex items-center justify-between px-4 z-40 shrink-0 gap-3">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="relative bg-white/[0.045] backdrop-blur-xl border-b border-white/5 flex flex-wrap items-center justify-between px-3 sm:px-4 py-1.5 z-40 shrink-0 gap-x-3 gap-y-1.5">
+        <div className="flex items-center gap-2 min-w-0 shrink-0 order-1">
           <h1 className="text-sm font-extrabold tracking-[0.22em] text-white uppercase font-mono flex items-center gap-1.5 shrink-0">
             <span className="text-amber-300 text-base">☕</span> swcafe studio
           </h1>
-          <span className="text-[10px] text-zinc-400 truncate max-w-[220px] hidden md:block">
+          <span className="text-[10px] text-zinc-400 truncate max-w-[140px] xl:max-w-[220px] hidden lg:block">
             {loadedSong ? loadedSong.title : 'No song loaded'}
           </span>
         </div>
 
-        <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 min-w-0 flex-1 order-3 lg:order-2 basis-full lg:basis-auto">
           <button onClick={stopAll} title="Stop / back to start" className="w-8 h-8 rounded-full hover:bg-white/10 text-zinc-300 flex items-center justify-center transition-colors">
             <RotateCcw size={14} />
           </button>
@@ -2160,27 +2160,27 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           >
             <span className="flex items-center gap-1"><Keyboard size={10} /> Keys</span>
           </button>
-          <button onClick={() => { setLoopStart(Math.round(currentTime / barDur) * barDur); if (loopEnd <= currentTime) setLoopEnd(Math.round(currentTime / barDur) * barDur + barDur * 4); setLoopOn(true); }} title="Set cycle In at playhead (snapped to bar)" className="hidden md:block px-2 py-1 rounded text-[9px] font-black bg-white/[0.06] border border-white/10 text-zinc-400 hover:text-amber-200">[ In</button>
-          <button onClick={() => { const out = Math.max(loopStart + barDur, Math.round(currentTime / barDur) * barDur); setLoopEnd(out); setLoopOn(true); }} title="Set cycle Out at playhead (snapped to bar)" className="hidden md:block px-2 py-1 rounded text-[9px] font-black bg-white/[0.06] border border-white/10 text-zinc-400 hover:text-amber-200">Out ]</button>
+          <button onClick={() => { setLoopStart(Math.round(currentTime / barDur) * barDur); if (loopEnd <= currentTime) setLoopEnd(Math.round(currentTime / barDur) * barDur + barDur * 4); setLoopOn(true); }} title="Set cycle In at playhead (snapped to bar)" className="px-2 py-1 shrink-0 rounded text-[9px] font-black bg-white/[0.06] border border-white/10 text-zinc-400 hover:text-amber-200">[ In</button>
+          <button onClick={() => { const out = Math.max(loopStart + barDur, Math.round(currentTime / barDur) * barDur); setLoopEnd(out); setLoopOn(true); }} title="Set cycle Out at playhead (snapped to bar)" className="px-2 py-1 shrink-0 rounded text-[9px] font-black bg-white/[0.06] border border-white/10 text-zinc-400 hover:text-amber-200">Out ]</button>
           {[['Click',metronomeOn,()=>setMetronomeOn(!metronomeOn),'Metronome click on every beat, accent on the bar'],['Count-in',countInOn,()=>setCountInOn(!countInOn),'One-bar count-in before play/record'],['Snap',snapOn,()=>setSnapOn(!snapOn),'Snap ruler clicks to the nearest beat'],['Mixer',mixerOpen,toggleMixer,'Collapse/expand the mixer'],['Browser',leftOpen,toggleBrowser,'Collapse/expand Browser (loops, session, generate)'],['Inspector',inspectorOpen,()=>setInspectorOpen(!inspectorOpen),'Show/hide channel inspector']].map(([label,on,fn,title]) => (
-            <button key={label as string} onClick={fn as () => void} title={title as string} className={`hidden md:block px-2.5 py-1 rounded-full text-[9px] font-black uppercase border backdrop-blur-md transition-colors ${on ? 'bg-amber-400/15 text-amber-200 border-amber-400/30' : 'bg-white/[0.05] border-white/10 text-zinc-500 hover:text-zinc-200'}`}>{label as string}</button>
+            <button key={label as string} onClick={fn as () => void} title={title as string} className={`px-2 py-1 rounded-full text-[9px] font-black uppercase border backdrop-blur-md transition-colors shrink-0 ${on ? 'bg-amber-400/15 text-amber-200 border-amber-400/30' : 'bg-white/[0.05] border-white/10 text-zinc-500 hover:text-zinc-200'}`}>{label as string}</button>
           ))}
           {/* LCD — timecode · bar/beat · tempo · signature, like Stephen's Logic shot */}
-          <div className="hidden sm:flex bg-black/70 backdrop-blur-xl rounded-lg border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,.08),0_0_18px_rgba(212,175,55,.12)] py-1 px-3 items-center gap-3" title="Transport LCD: timecode, bar.beat, tempo, time signature">
-            <span className="text-[22px] leading-none font-mono text-zinc-100 font-extrabold tabular-nums tracking-tight">{`01:${String(Math.floor(currentTime/60)).padStart(2,'0')}:${String(Math.floor(currentTime%60)).padStart(2,'0')}.${String(Math.floor((currentTime%1)*100)).padStart(2,'0')}`}</span>
-            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{barBeat(currentTime, bpm, beatsPerBar)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest">bar.beat</span></span>
+          <div className="flex max-w-full min-w-0 bg-black/70 backdrop-blur-xl rounded-lg border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,.08),0_0_18px_rgba(212,175,55,.12)] py-1 px-2 sm:px-3 items-center gap-2 sm:gap-3 shrink" title="Transport LCD: timecode, bar.beat, tempo, time signature">
+            <span className="text-[16px] sm:text-[20px] xl:text-[22px] leading-none font-mono text-zinc-100 font-extrabold tabular-nums tracking-tight whitespace-nowrap">{`01:${String(Math.floor(currentTime/60)).padStart(2,'0')}:${String(Math.floor(currentTime%60)).padStart(2,'0')}.${String(Math.floor((currentTime%1)*100)).padStart(2,'0')}`}</span>
+            <span className="hidden md:block text-[11px] font-mono text-zinc-400 tabular-nums whitespace-nowrap">{barBeat(currentTime, bpm, beatsPerBar)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest">bar.beat</span></span>
             <span className="text-[13px] leading-none font-mono text-amber-200 font-extrabold tabular-nums">{bpm.toFixed(4)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest font-sans">Keep Tempo</span></span>
             <span className="text-[13px] leading-none font-mono text-zinc-200 font-bold">{timeSignature}<span className="block text-[8px] text-zinc-500">/16</span></span>
-            <span className="text-[8px] font-mono text-zinc-500 leading-tight">{loopOn ? `In ${fmtTime(loopStart)}` : 'No In'}<br/>{loopOn ? `Out ${fmtTime(loopEnd)}` : 'No Out'}</span>
+            <span className="hidden xl:block text-[8px] font-mono text-zinc-500 leading-tight whitespace-nowrap">{loopOn ? `In ${fmtTime(loopStart)}` : 'No In'}<br/>{loopOn ? `Out ${fmtTime(loopEnd)}` : 'No Out'}</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <label className="hidden lg:flex items-center gap-1 text-[9px] font-bold text-zinc-500 uppercase">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0 shrink order-2 lg:order-3 ml-auto lg:ml-0">
+          <label className="hidden xl:flex items-center gap-1 text-[9px] font-bold text-zinc-500 uppercase">
             BPM
             <input type="number" value={bpm} onChange={(e) => setBpm(Math.max(40, Math.min(240, parseInt(e.target.value) || 120)))} className="bg-white/[0.06] backdrop-blur-md border border-white/5 rounded px-1.5 py-1 text-[11px] font-mono text-zinc-200 w-14 text-center outline-none" />
           </label>
-          <select value={timeSignature} onChange={(e) => setTimeSignature(e.target.value)} className="hidden lg:block bg-white/[0.06] backdrop-blur-md border border-white/5 rounded px-1.5 py-1 text-[11px] font-mono text-zinc-300 outline-none cursor-pointer">
+          <select value={timeSignature} onChange={(e) => setTimeSignature(e.target.value)} className="hidden xl:block bg-white/[0.06] backdrop-blur-md border border-white/5 rounded px-1.5 py-1 text-[11px] font-mono text-zinc-300 outline-none cursor-pointer">
             <option value="4/4">4/4</option>
             <option value="3/4">3/4</option>
             <option value="6/8">6/8</option>
@@ -2192,7 +2192,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           </select>
           <div className="hidden md:flex items-center gap-1.5">
             <Volume2 size={12} className="text-zinc-500 shrink-0" />
-            <input type="range" min="0" max="100" value={masterVolume} onChange={(e) => setMasterVolume(parseInt(e.target.value))} className="w-16 accent-[#d4af37] h-1 cursor-pointer" />
+            <input type="range" min="0" max="100" value={masterVolume} onChange={(e) => setMasterVolume(parseInt(e.target.value))} className="w-12 xl:w-16 accent-[#d4af37] h-1 cursor-pointer" />
             <span className="text-[9px] font-mono font-black text-zinc-400 w-7 text-right">{masterVolume}%</span>
           </div>
           <button onClick={downloadMaster} title="Download the master audio file" className="h-8 px-2.5 rounded-lg bg-white/[0.06] backdrop-blur-md hover:bg-white/10 border border-white/5 flex items-center gap-1.5 text-[10px] font-bold text-zinc-300 transition-colors">
