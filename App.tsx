@@ -43,6 +43,21 @@ const App: React.FC = () => {
     try { localStorage.setItem('swcafe-mobile-nav-collapsed-v1', mobileNavCollapsed ? '1' : '0'); } catch { /* private mode */ }
   }, [mobileNavCollapsed]);
 
+  // Press "1" to collapse/expand the nav (Stephen, Dec 30, 2026).
+  // Mobile bar here; Sidebar.tsx cycles the desktop nav the same way.
+  // Ignored while typing in a field or with modifier keys held.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '1' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (window.matchMedia('(min-width: 768px)').matches) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      setMobileNavCollapsed(c => !c);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   // Song Creator and LyricsChujai are sections of the one Create window
   // now; legacy tab ids from other views land in the right section.
   const navigate = (tab: string) => {
@@ -196,8 +211,8 @@ const App: React.FC = () => {
         {mobileNavCollapsed ? (
           <button
             onClick={() => setMobileNavCollapsed(false)}
-            aria-label="Show navigation"
-            title="Show navigation — Home, Explore, Create, Studio, Library"
+            aria-label="Show navigation (or press 1)"
+            title="Show navigation — Home, Explore, Create, Studio, Library (or press 1)"
             className="md:hidden shrink-0 flex items-center justify-between px-4 py-1.5 border-b border-amber-200/10 bg-[#14110a] text-amber-200"
           >
             <span className="text-[11px] font-extrabold tracking-[0.14em] uppercase font-['Oswald']">SwCafe</span>
@@ -210,8 +225,8 @@ const App: React.FC = () => {
           <div className="flex gap-1.5 overflow-x-auto custom-scrollbar">
             <button
               onClick={() => setMobileNavCollapsed(true)}
-              aria-label="Collapse navigation"
-              title="Collapse navigation"
+              aria-label="Collapse navigation (or press 1)"
+              title="Collapse navigation (or press 1)"
               className="shrink-0 w-8 flex items-center justify-center rounded-full bg-white/5 text-zinc-300 border border-white/10"
             >
               <ChevronUp size={15} />

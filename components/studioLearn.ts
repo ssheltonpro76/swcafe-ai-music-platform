@@ -113,6 +113,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
 
 export const SHORTCUTS: { keys: string; what: string }[] = [
   { keys: 'Space', what: 'Play / pause (when not typing in a field)' },
+  { keys: '1', what: 'Collapse / expand the Songwriters Cafe nav (full → icons → hidden → full)' },
   { keys: 'Shift + H', what: 'Hide the selected lane (it keeps playing)' },
   { keys: 'Shift + Alt + H', what: 'Show all hidden lanes' },
   { keys: 'A W S E D F T G Y H U J K', what: 'Musical typing piano (Keys on)' },

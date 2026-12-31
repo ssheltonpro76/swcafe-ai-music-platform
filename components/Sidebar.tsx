@@ -40,6 +40,23 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
     if (navState === 'hidden') setMoreOpen(false);
   }, [navState]);
 
+  // Press "1" to collapse/expand the Songwriters Cafe nav (Stephen,
+  // Dec 30, 2026): full → icon rail → hidden → full. Ignored while
+  // typing in a field or with modifier keys held. "1" is not a
+  // musical-typing note (A–K rows), so it still works in Studio.
+  // Desktop only — App.tsx handles the mobile nav bar the same way.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '1' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!window.matchMedia('(min-width: 768px)').matches) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      setNavState(s => (s === 'full' ? 'rail' : s === 'rail' ? 'hidden' : 'full'));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const rail = navState === 'rail';
 
   const primary = [
@@ -98,9 +115,9 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
     return (
       <button
         onClick={() => setNavState('full')}
-        title="Show navigation — Home, Explore, Create, Studio, Library"
-        aria-label="Show navigation"
-        className="hidden md:flex fixed left-0 top-1/2 -translate-y-1/2 z-40 w-5 h-24 items-center justify-center rounded-r-xl bg-[#14110a] border border-l-0 border-amber-200/25 text-amber-300 hover:bg-amber-400/15 hover:w-6 transition-all shadow-lg shadow-black/50"
+        title="Show navigation — Home, Explore, Create, Studio, Library (or press 1)"
+        aria-label="Show navigation (or press 1)"
+        className="hidden md:flex fixed left-0 top-1/2 -translate-y-1/2 z-[60] w-6 h-24 items-center justify-center rounded-r-xl bg-[#14110a] border border-l-0 border-amber-200/40 text-amber-300 hover:bg-amber-400/15 hover:w-7 transition-all shadow-lg shadow-black/50 cursor-pointer"
       >
         <ChevronRight size={16} />
       </button>
@@ -109,9 +126,9 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
 
   return (
     <aside
-      className={`hidden md:flex ${rail ? 'w-[60px]' : 'w-[208px]'} shrink-0 bg-[#0a0906] border-r border-amber-200/10 flex-col h-full text-zinc-300 relative transition-[width] duration-200`}
+      className={`hidden md:flex ${rail ? 'w-[60px]' : 'w-[208px]'} shrink-0 bg-[#0a0906] border-r border-amber-200/10 flex-col h-full text-zinc-300 relative z-30 transition-[width] duration-200`}
     >
-      <div className={`${rail ? 'px-2' : 'px-5'} pt-6 pb-4 shrink-0 flex items-center ${rail ? 'flex-col gap-2' : 'justify-between'}`}>
+      <div className={`${rail ? 'px-2' : 'px-5'} pt-6 pb-4 shrink-0 flex items-center relative z-10 ${rail ? 'flex-col gap-2' : 'justify-between'}`}>
         <button onClick={() => setActiveTab('create')} className="flex items-center gap-1.5" title="SwCafe — Songwriters Cafe">
           {rail ? (
             <span className="text-[20px] font-extrabold text-white uppercase font-['Oswald']">S</span>
@@ -123,20 +140,20 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
         {rail ? (
           <button
             onClick={() => setNavState('full')}
-            title="Expand navigation"
-            aria-label="Expand navigation"
-            className="w-8 h-8 flex items-center justify-center rounded-full text-zinc-400 hover:text-amber-200 hover:bg-white/5 transition-colors"
+            title="Expand navigation (or press 1)"
+            aria-label="Expand navigation (or press 1)"
+            className="w-9 h-9 shrink-0 flex items-center justify-center rounded-full border border-amber-200/25 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20 transition-colors cursor-pointer"
           >
-            <ChevronRight size={16} />
+            <ChevronRight size={18} />
           </button>
         ) : (
           <button
             onClick={() => setNavState('rail')}
-            title="Collapse navigation to icons"
-            aria-label="Collapse navigation"
-            className="w-8 h-8 flex items-center justify-center rounded-full text-zinc-500 hover:text-amber-200 hover:bg-white/5 transition-colors"
+            title="Collapse navigation to icons (or press 1)"
+            aria-label="Collapse navigation (or press 1)"
+            className="w-9 h-9 shrink-0 flex items-center justify-center rounded-full border border-amber-200/25 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20 transition-colors cursor-pointer"
           >
-            <ChevronLeft size={16} />
+            <ChevronLeft size={18} />
           </button>
         )}
       </div>
@@ -194,11 +211,16 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
         <button
           onClick={() => setNavState('hidden')}
           className={row(false)}
-          title={rail ? 'Hide navigation completely' : undefined}
+          title={rail ? 'Hide navigation completely (or press 1)' : 'Hide navigation completely (or press 1 twice)'}
           aria-label="Hide navigation completely"
         >
           <ChevronsLeft size={18} className="text-zinc-500" /> {!rail && 'Hide nav'}
         </button>
+        {!rail && (
+          <div className="px-3.5 pt-1.5 text-[10px] text-zinc-600">
+            Press <span className="font-bold text-amber-200/80">1</span> to collapse this nav
+          </div>
+        )}
       </div>
 
       {/* Rail mode: More opens a labelled flyout so every tool stays reachable */}
