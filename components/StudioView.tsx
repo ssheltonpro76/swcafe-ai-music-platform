@@ -3,7 +3,7 @@ import { Play, Pause, RotateCcw, Plus, Upload, Sparkles, Volume2, Download, Musi
 import { suggestLyricsChujai, generateMusicAdvice } from '../geminiService';
 import { autoSaveSongToLibrary, getSavedSongsWithRecalled, SavedSong } from '../songs';
 import PianoRoll from './PianoRoll';
-import { MidiNote, parseMidiFile, exportMidiFile, playSynthNote, midiName } from './midi';
+import { MidiNote, parseMidiFile, exportMidiFile, playSynthNote, midiName, makeNoteId } from './midi';
 import { registerUploadedSound } from './unifiedBrowser';
 import { GUIDE_SECTIONS, SHORTCUTS, GLOSSARY, FAQ, DRUM_ROWS, DRUM_PRESETS, emptyPattern, playDrum, automationValueAt, DrumKind, DrumPattern, AutomationPoint } from './studioLearn';
 import {
@@ -60,6 +60,26 @@ interface Lane {
   effects: PluginInstance[];
   /** Volume automation points (seconds, 0..100); overrides fader when present. */
   automation?: AutomationPoint[];
+  /** Timeline position where the clip starts (seconds). Default 0. */
+  clipStart?: number;
+  /** Source in-point (seconds into the file). Default 0. */
+  trimStart?: number;
+  /** Source out-point (seconds into the file). Default = full file. */
+  trimEnd?: number;
+  /** Recorded takes on this track; comp = pick the active take. */
+  takes?: Take[];
+  activeTakeId?: string;
+  /** Record-armed for mic recording. */
+  armed?: boolean;
+}
+
+interface Take {
+  id: string;
+  name: string;
+  audioUrl: string;
+  clipStart: number;
+  duration: number;
+  createdAt: number;
 }
 
 /** A MIDI lane: notes played through a simple synth preview voice. */
@@ -76,6 +96,8 @@ interface MidiLane {
   /** Per-lane effect plugins (same insert chain as audio lanes). */
   effects: PluginInstance[];
   automation?: AutomationPoint[];
+  /** Record-armed: typing/controller notes are captured while transport plays. */
+  armed?: boolean;
 }
 
 const defaultClipProps = (): Pick<Lane, 'pitch' | 'stretch' | 'loop' | 'reverse' | 'fadeIn' | 'fadeOut' | 'fadeCurve' | 'hidden' | 'effects'> => ({
@@ -104,8 +126,16 @@ interface LaneNodes {
   src: MediaElementAudioSourceNode;
   gain: GainNode;
   pan: StereoPannerNode;
+  analyser: AnalyserNode;
   fx?: FxChain;
 }
+
+/** Vertical level meter fed by a real AnalyserNode peak (0..1). */
+const LevelMeter: React.FC<{ level: number; height: number }> = ({ level, height }) => (
+  <div className="relative w-2 shrink-0 rounded-sm bg-black/70 border border-white/10 overflow-hidden" style={{ height }} title="Live level meter (analyser peak)">
+    <div className="absolute bottom-0 left-0 right-0 transition-[height] duration-75" style={{ height: `${Math.min(100, level * 100)}%`, background: level > 0.92 ? '#ef4444' : 'linear-gradient(to top,#d4af37,#f3d27a 70%,#fbbf24)' }} />
+  </div>
+);
 
 const ENGINE_URL = '/.netlify/functions/generate-music';
 const LANE_COLORS = ['#d4af37', '#e8c766', '#b8912f', '#f0d98c', '#a67c2e', '#c9a227'];
@@ -313,6 +343,14 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const [seqStep, setSeqStep] = useState(-1);
   const [seqVolume, setSeqVolume] = useState(85);
   const [seqSync, setSeqSync] = useState(true);
+  // --- Recording / metronome / zoom / meters ---
+  const [metronomeOn, setMetronomeOn] = useState(false);
+  const [countInOn, setCountInOn] = useState(false);
+  const [counting, setCounting] = useState<number | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [micMonitorOn, setMicMonitorOn] = useState(false);
+  const [zoomPx, setZoomPx] = useState(0); // 0 = fit width; else px per second
+  const [levels, setLevels] = useState<Record<string, number>>({});
   const projectFileRef = useRef<HTMLInputElement | null>(null);
   const seqRef = useRef<{ timer: ReturnType<typeof setInterval> | null; nextTime: number; step: number }>({ timer: null, nextTime: 0, step: 0 });
   const patternRef = useRef(pattern); patternRef.current = pattern;
@@ -341,7 +379,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const triggeredNotesRef = useRef<Set<string>>(new Set());
   const rafRef = useRef<number | null>(null);
   const midiVoicesRef = useRef<Map<string, () => void>>(new Map());
-  const midiNodesRef = useRef<Map<string, { gain: GainNode; pan: StereoPannerNode; fx?: FxChain }>>(new Map());
+  const midiNodesRef = useRef<Map<string, { gain: GainNode; pan: StereoPannerNode; analyser: AnalyserNode; fx?: FxChain }>>(new Map());
   const midiLanesRef = useRef<MidiLane[]>([]);
   const typingVoicesRef = useRef<Map<string, Array<() => void>>>(new Map());
   const arpHeldRef = useRef<Map<string, number>>(new Map());
@@ -349,6 +387,22 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const arpTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const arpVoiceRef = useRef<(() => void) | null>(null);
   const webMidiVoicesRef = useRef<Map<number, () => void>>(new Map());
+  const masterAnalyserRef = useRef<AnalyserNode | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recStartRef = useRef(0);
+  const recTargetRef = useRef<string | null>(null);
+  const isRecordingRef = useRef(false);
+  const metronomeRef = useRef(false);
+  const lastBeatRef = useRef(-1);
+  const midiRecOpenRef = useRef<Map<string, { pitch: number; start: number; velocity: number }>>(new Map());
+  const suppressSeekRef = useRef(false);
+  const effDurationRef = useRef(0);
+  const gridDurRef = useRef(0);
+  const countTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const webMidiAccessRef = useRef<unknown>(null);
 
   useEffect(() => { lanesRef.current = lanes; }, [lanes]);
@@ -356,6 +410,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
   useEffect(() => { speedRef.current = speed; }, [speed]);
   useEffect(() => { loopRef.current = { on: loopOn, start: loopStart, end: loopEnd }; }, [loopOn, loopStart, loopEnd]);
+  useEffect(() => { metronomeRef.current = metronomeOn; }, [metronomeOn]);
 
   // Rebuild a lane's effect chain whenever its plugin list changes.
   // The chain sits between the lane's pan node and the master bus, so
@@ -368,7 +423,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       pan: StereoPannerNode,
       current: FxChain | undefined,
       effects: PluginInstance[],
-      setFx: (fx: FxChain) => void
+      setFx: (fx: FxChain) => void,
+      analyser?: AnalyserNode
     ) => {
       const key = fxKey(effects);
       if (current?.key === key) return;
@@ -379,16 +435,16 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       }
       const built = createEffectChain(ctx, effects);
       pan.connect(built.input);
-      built.output.connect(master);
+      built.output.connect(analyser || master);
       setFx({ ...built, key });
     };
     lanesRef.current.forEach(lane => {
       const nodes = nodesRef.current.get(lane.id);
-      if (nodes) rebuild(nodes.pan, nodes.fx, lane.effects, fx => { nodes.fx = fx; });
+      if (nodes) rebuild(nodes.pan, nodes.fx, lane.effects, fx => { nodes.fx = fx; }, nodes.analyser);
     });
     midiLanesRef.current.forEach(lane => {
       const nodes = midiNodesRef.current.get(lane.id);
-      if (nodes) rebuild(nodes.pan, nodes.fx, lane.effects, fx => { nodes.fx = fx; });
+      if (nodes) rebuild(nodes.pan, nodes.fx, lane.effects, fx => { nodes.fx = fx; }, nodes.analyser);
     });
   }, [lanes, midiLanes]);
   // Keep the pitch text field in sync with the selected clip.
@@ -435,9 +491,13 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     const ctx = new AC();
     const master = ctx.createGain();
     master.gain.value = (masterVolume / 100) * 0.9;
-    master.connect(ctx.destination);
+    const masterAnalyser = ctx.createAnalyser();
+    masterAnalyser.fftSize = 512;
+    master.connect(masterAnalyser);
+    masterAnalyser.connect(ctx.destination);
     ctxRef.current = ctx;
     masterGainRef.current = master;
+    masterAnalyserRef.current = masterAnalyser;
     return ctx;
   };
 
@@ -450,13 +510,26 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     if (nodes) nodes.el.playbackRate = effectiveRate(lane);
   };
 
-  /** Fade multiplier (0..1) for a lane at time t, using its fade curve. */
+  // --- Clip geometry: timeline offset + source trim (real editing) ---
+  const rateFactor = (lane: Lane): number => Math.max(0.1, lane.stretch * pitchRate(lane.pitch));
+  const clipStartOf = (lane: Lane): number => lane.clipStart || 0;
+  const trimStartOf = (lane: Lane): number => lane.trimStart || 0;
+  const trimEndOf = (lane: Lane): number => lane.trimEnd ?? (laneDurations[lane.id] || duration || 0);
+  const clipLenOf = (lane: Lane): number => Math.max(0, (trimEndOf(lane) - trimStartOf(lane)) / rateFactor(lane));
+  const clipEndOf = (lane: Lane): number => clipStartOf(lane) + clipLenOf(lane);
+  const sourceTimeFor = (lane: Lane, t: number): number =>
+    Math.max(0, trimStartOf(lane) + (t - clipStartOf(lane)) * rateFactor(lane));
+  const inClipRegion = (lane: Lane, t: number): boolean =>
+    t >= clipStartOf(lane) - 0.001 && (trimEndOf(lane) <= 0 || t <= clipEndOf(lane) + 0.05);
+
+  /** Fade multiplier (0..1) for a lane at timeline time t (clip-local). */
   const fadeFactor = (lane: Lane, t: number): number => {
-    const dur = laneDurations[lane.id] || duration || 0;
+    const local = t - clipStartOf(lane);
+    const dur = clipLenOf(lane) || laneDurations[lane.id] || duration || 0;
     let f = 1;
-    if (lane.fadeIn > 0 && t < lane.fadeIn) f = Math.min(f, applyCurve(t / lane.fadeIn, lane.fadeCurve));
-    if (lane.fadeOut > 0 && dur > 0 && t > dur - lane.fadeOut) {
-      f = Math.min(f, applyCurve((dur - t) / lane.fadeOut, lane.fadeCurve));
+    if (lane.fadeIn > 0 && local < lane.fadeIn) f = Math.min(f, applyCurve(Math.max(0, local) / lane.fadeIn, lane.fadeCurve));
+    if (lane.fadeOut > 0 && dur > 0 && local > dur - lane.fadeOut) {
+      f = Math.min(f, applyCurve(Math.max(0, dur - local) / lane.fadeOut, lane.fadeCurve));
     }
     return Math.max(0, Math.min(1, f));
   };
@@ -513,7 +586,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       if (!nodes) return;
       const autoV = automationValueAt(lane.automation, currentTimeRef.current);
       const base = lane.muted ? 0 : (anySolo && !lane.solo ? 0 : (autoV !== null ? autoV : lane.volume) / 100);
-      nodes.gain.gain.setTargetAtTime(base * fadeFactor(lane, currentTimeRef.current), ctx.currentTime, 0.03);
+      nodes.gain.gain.setTargetAtTime(base * fadeFactor(lane, currentTimeRef.current) * (inClipRegion(lane, currentTimeRef.current) ? 1 : 0), ctx.currentTime, 0.03);
       nodes.pan.pan.setTargetAtTime(lane.pan / 100, ctx.currentTime, 0.03);
     });
     midiLanesRef.current.forEach(lane => {
@@ -540,9 +613,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     const pan = ctx.createStereoPanner();
     // Insert chain: source -> gain -> pan -> [effects] -> master bus.
     const built = createEffectChain(ctx, lane.effects);
+    const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
     src.connect(gain); gain.connect(pan);
-    pan.connect(built.input); built.output.connect(masterGainRef.current);
-    const nodes: LaneNodes = { el, src, gain, pan, fx: { ...built, key: fxKey(lane.effects) } };
+    pan.connect(built.input); built.output.connect(analyser); analyser.connect(masterGainRef.current);
+    const nodes: LaneNodes = { el, src, gain, pan, analyser, fx: { ...built, key: fxKey(lane.effects) } };
     nodesRef.current.set(lane.id, nodes);
     el.addEventListener('ended', () => {
       // Per-clip loop: restart this clip while the transport is playing.
@@ -550,43 +624,51 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         try { el.currentTime = 0; void el.play(); } catch { /* noop */ }
       }
     });
-    if (isMaster) {
-      el.addEventListener('timeupdate', () => {
-        const t = el.currentTime;
-        currentTimeRef.current = t;
-        setCurrentTime(t);
-        applyMix(); // keeps fade automation tracking the playhead
-        const loop = loopRef.current;
-        if (loop.on && t >= loop.end && loop.end > loop.start) {
-          seekAll(loop.start);
-        }
-      });
-      el.addEventListener('loadedmetadata', () => setDuration(el.duration || 0));
-      el.addEventListener('ended', () => {
-        // Master clip loop restarts the whole session; otherwise stop.
-        if (lane.loop && isPlayingRef.current) {
-          seekAll(0);
-          nodesRef.current.forEach(n => { n.el.play().catch(() => undefined); });
-        } else {
-          setIsPlaying(false);
-        }
-      });
-    }
+    el.addEventListener('loadedmetadata', () => {
+      if (isMaster) setDuration(el.duration || 0);
+      setLaneDurations(prev => ({ ...prev, [lane.id]: el.duration || 0 }));
+    });
     return nodes;
   };
 
   const seekAll = (t: number) => {
     stopMidiVoices();
-    nodesRef.current.forEach(n => {
-      try { n.el.currentTime = Math.min(t, n.el.duration || t); } catch { /* noop */ }
+    nodesRef.current.forEach((n, id) => {
+      const lane = lanesRef.current.find(l => l.id === id);
+      const src = lane ? sourceTimeFor(lane, t) : t;
+      try { n.el.currentTime = Math.min(src, n.el.duration || src); } catch { /* noop */ }
     });
     currentTimeRef.current = t;
     setCurrentTime(t);
+    lastBeatRef.current = -1;
     if (isPlayingRef.current) startMidiScheduler();
   };
 
+  /** Timeline time right now, from the transport clock (speed-aware). */
+  const transportNow = (): number => {
+    const ctx = ctxRef.current;
+    if (!ctx || !isPlayingRef.current) return currentTimeRef.current;
+    const tr = transportRef.current;
+    return tr.offset + (ctx.currentTime - tr.ctxTime) * speedRef.current;
+  };
+
+  /** Metronome / count-in click (accent on the bar). */
+  const playClick = (when: number, accent: boolean) => {
+    const ctx = ctxRef.current;
+    if (!ctx || !masterGainRef.current) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = accent ? 1568 : 1046;
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(0.25, when + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.09);
+    osc.connect(g); g.connect(masterGainRef.current);
+    osc.start(when); osc.stop(when + 0.12);
+  };
+
   /** MIDI lane gain/pan nodes in the live graph (created lazily). */
-  const ensureMidiNodes = (lane: MidiLane): { gain: GainNode; pan: StereoPannerNode; fx?: FxChain } | null => {
+  const ensureMidiNodes = (lane: MidiLane): { gain: GainNode; pan: StereoPannerNode; analyser: AnalyserNode; fx?: FxChain } | null => {
     const existing = midiNodesRef.current.get(lane.id);
     if (existing) return existing;
     const ctx = ensureGraph();
@@ -595,9 +677,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     const pan = ctx.createStereoPanner();
     // Insert chain: synth voice -> gain -> pan -> [effects] -> master bus.
     const built = createEffectChain(ctx, lane.effects);
+    const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
     gain.connect(pan);
-    pan.connect(built.input); built.output.connect(masterGainRef.current);
-    const nodes = { gain, pan, fx: { ...built, key: fxKey(lane.effects) } };
+    pan.connect(built.input); built.output.connect(analyser); analyser.connect(masterGainRef.current);
+    const nodes = { gain, pan, analyser, fx: { ...built, key: fxKey(lane.effects) } };
     midiNodesRef.current.set(lane.id, nodes);
     return nodes;
   };
@@ -607,7 +690,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     const ctx = ctxRef.current;
     if (!ctx || !isPlayingRef.current) return;
     const tr = transportRef.current;
-    const now = tr.offset + (ctx.currentTime - tr.ctxTime);
+    const now = tr.offset + (ctx.currentTime - tr.ctxTime) * speedRef.current;
     const anySolo = lanesRef.current.some(l => l.solo) || midiLanesRef.current.some(l => l.solo);
     midiLanesRef.current.forEach(lane => {
       const audible = !lane.muted && (!anySolo || lane.solo);
@@ -645,7 +728,11 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     applyMix();
     nodesRef.current.forEach((n, id) => {
       const lane = lanesRef.current.find(l => l.id === id);
-      if (lane) n.el.playbackRate = effectiveRate(lane);
+      if (lane) {
+        n.el.playbackRate = effectiveRate(lane);
+        try { n.el.currentTime = Math.min(sourceTimeFor(lane, currentTimeRef.current), n.el.duration || sourceTimeFor(lane, currentTimeRef.current)); } catch { /* noop */ }
+        if (!inClipRegion(lane, currentTimeRef.current)) { try { n.el.pause(); } catch { /* noop */ } return; }
+      }
       n.el.play().catch(() => undefined);
     });
     isPlayingRef.current = true;
@@ -655,6 +742,14 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   };
 
   const pauseAll = () => {
+    if (isRecordingRef.current) {
+      isRecordingRef.current = false;
+      setIsRecording(false);
+      const rec = recorderRef.current;
+      if (rec && rec.state !== 'inactive') rec.stop();
+    }
+    if (countTimerRef.current) { clearTimeout(countTimerRef.current); countTimerRef.current = null; }
+    setCounting(null);
     stopSequencer();
     stopMidiVoices();
     nodesRef.current.forEach(n => { try { n.el.pause(); } catch { /* noop */ } });
@@ -664,9 +759,243 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
 
   const stopAll = () => { pauseAll(); seekAll(0); };
 
+  /** Play, with a one-bar count-in first when enabled. */
+  const playWithCountIn = (then?: () => void) => {
+    const ctx = ensureGraph();
+    if (!ctx) { showToast('Audio is not available in this browser.'); return; }
+    if (ctx.state === 'suspended') void ctx.resume();
+    if (!countInOn) { playAll(); then?.(); return; }
+    const beatDur = 60 / bpmRef.current;
+    const start = ctx.currentTime + 0.08;
+    for (let i = 0; i < beatsPerBar; i++) playClick(start + i * beatDur, i === 0);
+    let shown = beatsPerBar;
+    setCounting(shown);
+    const tickUi = () => {
+      shown -= 1;
+      if (shown > 0) { setCounting(shown); countTimerRef.current = setTimeout(tickUi, beatDur * 1000); }
+      else setCounting(null);
+    };
+    countTimerRef.current = setTimeout(tickUi, beatDur * 1000);
+    window.setTimeout(() => { playAll(); then?.(); }, beatsPerBar * beatDur * 1000 + 80);
+  };
+
   const togglePlay = () => {
-    if (lanes.length === 0 && midiLanes.length === 0 && !seqSync) { showToast('Load a song, add a track, or open the Step Sequencer first.'); return; }
-    if (isPlaying) pauseAll(); else playAll();
+    if (isRecordingRef.current) { void stopRecording(); return; }
+    if (lanes.length === 0 && midiLanes.length === 0 && !seqSync && !midiLanes.some(l => l.armed)) { showToast('Load a song, add a track, or open the Step Sequencer first.'); return; }
+    if (isPlaying) pauseAll(); else playWithCountIn();
+  };
+
+  // --- Mic recording: real getUserMedia + MediaRecorder, takes + comp ---
+  const finishRecording = async (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    let dur = 0;
+    try {
+      const off = new OfflineAudioContext(1, 1, 44100);
+      const decoded = await off.decodeAudioData(await blob.arrayBuffer());
+      dur = decoded.duration;
+    } catch { /* duration unknown; element metadata will fill it */ }
+    const startAt = recStartRef.current;
+    const targetId = recTargetRef.current;
+    const take: Take = { id: `take-${Date.now()}`, name: '', audioUrl: url, clipStart: startAt, duration: dur, createdAt: Date.now() };
+    const target = targetId ? lanesRef.current.find(l => l.id === targetId) : undefined;
+    if (target) {
+      take.name = `Take ${(target.takes?.length || 0) + 1}`;
+      const nodes = nodesRef.current.get(target.id);
+      if (nodes) { nodes.el.src = url; nodes.el.load(); }
+      updateLane(target.id, {
+        audioUrl: url, clipStart: startAt, trimStart: 0, trimEnd: dur || undefined,
+        takes: [...(target.takes || []), take], activeTakeId: take.id,
+      });
+      setSelectedLaneId(target.id);
+      void computePeaks(target.id, url);
+      showToast(`${take.name} recorded on ${target.name} at ${fmtTime(startAt)} — pick takes in the grid header to comp.`);
+    } else {
+      take.name = 'Take 1';
+      const lane: Lane = {
+        id: `rec-${Date.now()}`, name: 'Vocal', color: '#f0d98c', kind: 'upload',
+        audioUrl: url, volume: 85, pan: 0, muted: false, solo: false, ...defaultClipProps(),
+        clipStart: startAt, trimStart: 0, trimEnd: dur || undefined, takes: [take], activeTakeId: take.id, armed: true,
+      };
+      setLanes(prev => [...prev.map(l => ({ ...l, armed: false })), lane]);
+      setSelectedLaneId(lane.id);
+      void computePeaks(lane.id, url);
+      showToast(`Vocal take recorded at ${fmtTime(startAt)} — arm stays on, record again to stack another take.`);
+    }
+  };
+
+  const stopRecording = async () => {
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') rec.stop(); // onstop finishes the take
+    isRecordingRef.current = false;
+    setIsRecording(false);
+    pauseAll();
+  };
+
+  const startRecording = async () => {
+    if (isRecordingRef.current) { void stopRecording(); return; }
+    const midiArmed = midiLanesRef.current.some(l => l.armed);
+    const audioArmed = lanesRef.current.find(l => l.armed);
+    if (midiArmed && !audioArmed) {
+      // MIDI-only record: transport + count-in; armed lane captures notes.
+      if (!typingOn) setTypingOn(true);
+      playWithCountIn(() => showToast('Recording MIDI — play the typing keys or your controller; notes land in the armed Inst track.'));
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast('Mic recording is not supported in this browser.');
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch {
+      showToast('Microphone permission was denied — allow mic access in the browser to record.');
+      return;
+    }
+    const ctx = ensureGraph();
+    if (!ctx) { stream.getTracks().forEach(t => t.stop()); showToast('Audio is not available in this browser.'); return; }
+    if (ctx.state === 'suspended') void ctx.resume();
+    micStreamRef.current = stream;
+    try {
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
+      src.connect(analyser);
+      if (micMonitorOn && masterGainRef.current) src.connect(masterGainRef.current);
+      micSourceRef.current = src;
+      micAnalyserRef.current = analyser;
+    } catch { /* meter/monitor optional; recording still works */ }
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(m => {
+      try { return MediaRecorder.isTypeSupported(m); } catch { return false; }
+    });
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    recChunksRef.current = [];
+    rec.ondataavailable = (e) => { if (e.data.size > 0) recChunksRef.current.push(e.data); };
+    rec.onstop = () => {
+      const blob = new Blob(recChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+      stream.getTracks().forEach(t => t.stop());
+      micStreamRef.current = null;
+      micAnalyserRef.current = null;
+      if (micSourceRef.current) { try { micSourceRef.current.disconnect(); } catch { /* noop */ } micSourceRef.current = null; }
+      recorderRef.current = null;
+      if (blob.size > 0) void finishRecording(blob);
+      else showToast('Recording came back empty — check the mic and try again.');
+    };
+    recorderRef.current = rec;
+    recTargetRef.current = audioArmed?.id || null;
+    playWithCountIn(() => {
+      recStartRef.current = currentTimeRef.current;
+      rec.start(250);
+      isRecordingRef.current = true;
+      setIsRecording(true);
+      showToast(audioArmed ? `Recording on ${audioArmed.name}… press ● or Space to stop.` : 'Recording a new Vocal track… press ● or Space to stop.');
+    });
+  };
+
+  /** Comp: make a take the active one on its track. */
+  const selectTake = (lane: Lane, takeId: string) => {
+    const take = lane.takes?.find(t => t.id === takeId);
+    if (!take) return;
+    const nodes = nodesRef.current.get(lane.id);
+    if (nodes) { nodes.el.src = take.audioUrl; nodes.el.load(); }
+    updateLane(lane.id, { audioUrl: take.audioUrl, clipStart: take.clipStart, trimStart: 0, trimEnd: take.duration || undefined, activeTakeId: takeId });
+    void computePeaks(lane.id, take.audioUrl);
+    showToast(`Comp: ${take.name} is now playing on ${lane.name}.`);
+  };
+
+  // --- MIDI note capture into the armed Inst lane ---
+  const captureNoteOn = (key: string, pitch: number, velocity: number) => {
+    if (!isPlayingRef.current) return;
+    if (!midiLanesRef.current.some(l => l.armed)) return;
+    midiRecOpenRef.current.set(key, { pitch, start: transportNow(), velocity });
+  };
+  const captureNoteOff = (key: string) => {
+    const open = midiRecOpenRef.current.get(key);
+    if (!open) return;
+    midiRecOpenRef.current.delete(key);
+    const lane = midiLanesRef.current.find(l => l.armed);
+    if (!lane) return;
+    let start = open.start;
+    let end = Math.max(start + 0.05, transportNow());
+    if (quantize !== 'Off') {
+      const div = quantize === '1/4' ? 1 : quantize === '1/8' ? 2 : 4;
+      const grid = 60 / bpmRef.current / div;
+      start = Math.round(start / grid) * grid;
+      end = Math.max(start + grid / 2, Math.round(end / grid) * grid);
+    }
+    const note: MidiNote = { id: makeNoteId(), pitch: open.pitch, start, end, velocity: open.velocity };
+    setMidiLanes(prev => prev.map(l => (l.id === lane.id ? { ...l, notes: [...l.notes, note].sort((a, b) => a.start - b.start) } : l)));
+  };
+
+  // --- Clip editing: split / duplicate (drag + trim handles on the waveform) ---
+  const splitLaneAtPlayhead = (lane: Lane) => {
+    const t = currentTimeRef.current;
+    if (t <= clipStartOf(lane) + 0.05 || t >= clipEndOf(lane) - 0.05) {
+      showToast('Move the playhead inside the clip to split it there.');
+      return;
+    }
+    const splitSrc = sourceTimeFor(lane, t);
+    const right: Lane = {
+      ...lane, id: `clip-${Date.now()}`, name: `${lane.name} (2)`,
+      clipStart: t, trimStart: splitSrc, takes: undefined, activeTakeId: undefined, armed: false,
+      effects: lane.effects.map(fx => ({ ...fx })),
+    };
+    updateLane(lane.id, { trimEnd: splitSrc });
+    setLanes(prev => [...prev, right]);
+    setPeaks(prev => ({ ...prev, [right.id]: prev[lane.id] || seededPeaks(lane.id, 96) }));
+    setLaneDurations(prev => ({ ...prev, [right.id]: prev[lane.id] || 0 }));
+    showToast(`Split ${lane.name} at ${fmtTime(t)} — drag either piece to move it.`);
+  };
+  const duplicateLane = (lane: Lane) => {
+    const copy: Lane = {
+      ...lane, id: `clip-${Date.now()}`, name: `${lane.name} copy`,
+      clipStart: clipEndOf(lane), takes: undefined, activeTakeId: undefined, armed: false,
+      effects: lane.effects.map(fx => ({ ...fx })),
+    };
+    setLanes(prev => [...prev, copy]);
+    setPeaks(prev => ({ ...prev, [copy.id]: prev[lane.id] || seededPeaks(lane.id, 96) }));
+    setLaneDurations(prev => ({ ...prev, [copy.id]: prev[lane.id] || 0 }));
+    setSelectedLaneId(copy.id);
+    showToast(`Duplicated ${lane.name} right after the original.`);
+  };
+  /** Drag a clip along the timeline, or trim its edges (snap = beat). */
+  const startClipDrag = (lane: Lane, mode: 'move' | 'trim-l' | 'trim-r') => (e: React.PointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const container = (e.currentTarget as HTMLElement).closest('[data-lane-wave]') as HTMLElement | null;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const eff = Math.max(1, gridDurRef.current);
+    const startX = e.clientX;
+    const orig = { clipStart: clipStartOf(lane), trimStart: trimStartOf(lane), trimEnd: trimEndOf(lane) };
+    const srcDur = laneDurations[lane.id] || orig.trimEnd || eff;
+    const beat = 60 / bpmRef.current;
+    const snap = (v: number) => (snapOn ? Math.round(v / beat) * beat : v);
+    suppressSeekRef.current = true;
+    const move = (ev: PointerEvent) => {
+      const dt = ((ev.clientX - startX) / rect.width) * eff;
+      if (mode === 'move') {
+        updateLane(lane.id, { clipStart: Math.max(0, snap(orig.clipStart + dt)) });
+      } else if (mode === 'trim-l') {
+        const dSrc = dt * rateFactor(lane);
+        const newTrim = Math.min(Math.max(0, orig.trimStart + dSrc), orig.trimEnd - 0.1);
+        updateLane(lane.id, { trimStart: newTrim, clipStart: Math.max(0, orig.clipStart + (newTrim - orig.trimStart) / rateFactor(lane)) });
+      } else {
+        const dSrc = dt * rateFactor(lane);
+        updateLane(lane.id, { trimEnd: Math.max(orig.trimStart + 0.1, Math.min(srcDur || orig.trimEnd + dSrc, orig.trimEnd + dSrc)) });
+      }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.setTimeout(() => { suppressSeekRef.current = false; }, 60);
+      const nodes = nodesRef.current.get(lane.id);
+      const fresh = lanesRef.current.find(l => l.id === lane.id);
+      if (nodes && fresh) {
+        try { nodes.el.currentTime = Math.min(sourceTimeFor(fresh, currentTimeRef.current), nodes.el.duration || 0); } catch { /* noop */ }
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   };
 
   /** Load a song as the session master lane (tears down any previous graph). */
@@ -1075,6 +1404,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         startArpTimer();
       } else {
         playTypingNote(key, midi);
+        captureNoteOn(`type-${key}`, midi, 90);
+        if (chordOn) [4, 7].forEach(iv => captureNoteOn(`type-${key}+${iv}`, midi + iv, 90));
       }
       setHeldKeys(prev => (prev.includes(key) ? prev : [...prev, key]));
     };
@@ -1086,6 +1417,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         const stops = typingVoicesRef.current.get(key);
         stops?.forEach(s => { try { s(); } catch { /* noop */ } });
         typingVoicesRef.current.delete(key);
+        captureNoteOff(`type-${key}`);
+        [4, 7].forEach(iv => captureNoteOff(`type-${key}+${iv}`));
       }
       setHeldKeys(prev => prev.filter(k => k !== key));
     };
@@ -1100,7 +1433,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typingOn, arpOn, chordOn, typingOctave, bpm]);
 
-  // --- Web MIDI controller (live play only; no recording) ---
+  // --- Web MIDI controller (live play + capture into armed lane) ---
   const connectMidiController = async () => {
     const nav = navigator as unknown as { requestMIDIAccess?: (opts?: { sysex?: boolean }) => Promise<unknown> };
     if (!nav.requestMIDIAccess) {
@@ -1128,9 +1461,11 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           if (status === 0x90 && vel > 0) {
             const stop = playSynthNote(ctx, masterGainRef.current, { midi: pitch, velocity: vel });
             webMidiVoicesRef.current.set(pitch, stop);
+            captureNoteOn(`webmidi-${pitch}`, pitch, vel);
           } else if (status === 0x80 || (status === 0x90 && vel === 0)) {
             const stop = webMidiVoicesRef.current.get(pitch);
             if (stop) { try { stop(); } catch { /* noop */ } webMidiVoicesRef.current.delete(pitch); }
+            captureNoteOff(`webmidi-${pitch}`);
           }
         };
       });
@@ -1142,7 +1477,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       ensureGraph();
       setMidiInputs(names);
       setMidiStatus('on');
-      showToast(`MIDI controller connected: ${names.join(', ')} — live play only, recording is not supported yet.`);
+      showToast(`MIDI controller connected: ${names.join(', ')} — arm an Inst track (R) and play to record notes.`);
     } catch {
       setMidiStatus('off');
       showToast('Could not access MIDI — check the browser permission and try again.');
@@ -1276,6 +1611,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     genTitle, genStyle, genLyrics, genLength,
     lanes: lanes.map(l => ({
       ...l,
+      takes: undefined, activeTakeId: undefined, armed: false,
       audioUrl: l.audioUrl.startsWith('blob:') ? null : l.audioUrl,
       originalUrl: l.originalUrl && !l.originalUrl.startsWith('blob:') ? l.originalUrl : undefined,
       missingFile: l.audioUrl.startsWith('blob:') ? l.name : undefined,
@@ -1392,7 +1728,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     else if (action === 'inspector') { setInspectorOpen(true); setPanel(null); }
     else if (action === 'add-inst') { addMidiTrack(); setPanel(null); }
     else if (action === 'typing') { setTypingOn(true); setPanel(null); }
-    else if (action === 'loop') { if (!loopOn && duration) { setLoopStart(0); setLoopEnd(duration); } setLoopOn(!loopOn); }
+    else if (action === 'loop') { if (!loopOn && loopEnd <= loopStart) { setLoopStart(0); setLoopEnd(effDurationRef.current || 16); } setLoopOn(!loopOn); }
     else if (action === 'sequencer') setPanel('sequencer');
     else if (action === 'project') setPanel('project');
     else if (action === 'bounce') { setPanel(null); void bounceMix(); }
@@ -1421,19 +1757,77 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, lanes, midiLanes, seqSync]);
-  // Automation rides the fader while playing (also covers MIDI-only sessions).
+  // Transport ticker: clock, cycle wrap, metronome, clip-region element
+  // sync, automation/fade tracking. Runs for audio, MIDI-only, recording.
   useEffect(() => {
     if (!isPlaying) return;
     const t = setInterval(() => {
-      if (lanesRef.current.length === 0) {
-        currentTimeRef.current += 0.1;
-        setCurrentTime(currentTimeRef.current);
+      const now = transportNow();
+      const loop = loopRef.current;
+      if (loop.on && loop.end > loop.start && now >= loop.end) {
+        seekAll(loop.start);
+        return;
       }
+      currentTimeRef.current = now;
+      setCurrentTime(now);
+      if (metronomeRef.current) {
+        const beatIdx = Math.floor(now / (60 / bpmRef.current));
+        if (beatIdx !== lastBeatRef.current) {
+          lastBeatRef.current = beatIdx;
+          const ctx = ctxRef.current;
+          if (ctx) playClick(ctx.currentTime, beatIdx % beatsPerBar === 0);
+        }
+      }
+      // Keep media elements inside their clip region and in sync.
+      nodesRef.current.forEach((n, id) => {
+        const lane = lanesRef.current.find(l => l.id === id);
+        if (!lane) return;
+        if (!inClipRegion(lane, now)) {
+          if (!n.el.paused) { try { n.el.pause(); } catch { /* noop */ } }
+          return;
+        }
+        const expected = sourceTimeFor(lane, now);
+        if (n.el.paused) {
+          try { n.el.currentTime = Math.min(expected, n.el.duration || expected); } catch { /* noop */ }
+          n.el.play().catch(() => undefined);
+        } else if (Math.abs(n.el.currentTime - expected) > 0.4) {
+          try { n.el.currentTime = Math.min(expected, n.el.duration || expected); } catch { /* noop */ }
+        }
+      });
       applyMix();
-    }, 100);
+      const eff = effDurationRef.current;
+      if (!loop.on && !isRecordingRef.current && eff > 0 && now >= eff + 0.05 && lanesRef.current.length + midiLanesRef.current.length > 0) {
+        pauseAll();
+        seekAll(0);
+      }
+    }, 50);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying]);
+  }, [isPlaying, beatsPerBar]);
+
+  // Level meters: analyser peaks -> state ~12fps (only while graph exists).
+  useEffect(() => {
+    const buf = new Float32Array(512);
+    const peak = (an: AnalyserNode | null): number => {
+      if (!an) return 0;
+      an.getFloatTimeDomainData(buf);
+      let m = 0;
+      for (let i = 0; i < buf.length; i++) { const v = Math.abs(buf[i]); if (v > m) m = v; }
+      return Math.min(1, m);
+    };
+    const t = setInterval(() => {
+      if (!ctxRef.current) return;
+      const next: Record<string, number> = { master: peak(masterAnalyserRef.current), mic: peak(micAnalyserRef.current) };
+      nodesRef.current.forEach((n, id) => { next[id] = peak(n.analyser); });
+      midiNodesRef.current.forEach((n, id) => { next[id] = peak(n.analyser); });
+      setLevels(prev => {
+        const keys = Object.keys(next);
+        if (keys.length === Object.keys(prev).length && keys.every(k => Math.abs((prev[k] || 0) - next[k]) < 0.02)) return prev;
+        return next;
+      });
+    }, 80);
+    return () => clearInterval(t);
+  }, []);
 
   // --- Export: real audio download + real mix bounce ---
   const downloadMaster = async () => {
@@ -1489,7 +1883,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         decoded.push({ buffer, lane });
       }
       const sampleRate = decoded.length > 0 ? decoded[0].buffer.sampleRate : 44100;
-      const audioDur = decoded.length > 0 ? Math.max(...decoded.map(d => d.buffer.duration)) : 0;
+      const audioDur = decoded.length > 0 ? Math.max(...decoded.map(d => (d.lane.clipStart || 0) + Math.max(0, ((d.lane.trimEnd ?? d.buffer.duration) - (d.lane.trimStart || 0))))) : 0;
       const midiDur = srcMidi.reduce((m, l) => Math.max(m, ...l.notes.map(n => n.end)), 0);
       const maxDur = Math.max(audioDur, midiDur, 1);
       const off = new OfflineAudioContext(2, Math.ceil(maxDur * sampleRate), sampleRate);
@@ -1506,34 +1900,36 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         const baseGain = effective * (masterVolume / 100);
         gain.gain.value = baseGain;
         pan.pan.value = lane.pan / 100;
-        const clipDur = buffer.duration;
+        const clipAt = lane.clipStart || 0;
+        const trimIn = lane.trimStart || 0;
+        const clipDur = Math.max(0.01, (lane.trimEnd ?? buffer.duration) - trimIn);
         if (lane.fadeIn > 0 && baseGain > 0) {
           const fi = Math.min(lane.fadeIn, clipDur / 2);
-          gain.gain.setValueAtTime(0.0001, 0);
+          gain.gain.setValueAtTime(0.0001, clipAt);
           if (lane.fadeCurve === 'exp') {
-            gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, baseGain), fi);
+            gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, baseGain), clipAt + fi);
           } else if (lane.fadeCurve === 'log') {
             for (let i = 1; i <= 8; i++) {
               const x = i / 8;
-              gain.gain.linearRampToValueAtTime(Math.max(0.0001, baseGain * (1 - (1 - x) * (1 - x))), fi * x);
+              gain.gain.linearRampToValueAtTime(Math.max(0.0001, baseGain * (1 - (1 - x) * (1 - x))), clipAt + fi * x);
             }
           } else {
-            gain.gain.linearRampToValueAtTime(Math.max(0.0001, baseGain), fi);
+            gain.gain.linearRampToValueAtTime(Math.max(0.0001, baseGain), clipAt + fi);
           }
         }
         if (lane.fadeOut > 0 && baseGain > 0) {
           const fo = Math.min(lane.fadeOut, clipDur / 2);
-          const start = Math.max(0, clipDur - fo);
+          const start = clipAt + Math.max(0, clipDur - fo);
           gain.gain.setValueAtTime(Math.max(0.0001, baseGain), start);
           if (lane.fadeCurve === 'exp') {
-            gain.gain.exponentialRampToValueAtTime(0.0001, clipDur);
+            gain.gain.exponentialRampToValueAtTime(0.0001, clipAt + clipDur);
           } else if (lane.fadeCurve === 'log') {
             for (let i = 1; i <= 8; i++) {
               const x = i / 8;
               gain.gain.linearRampToValueAtTime(Math.max(0.0001, baseGain * (1 - x * x)), start + fo * x);
             }
           } else {
-            gain.gain.linearRampToValueAtTime(0.0001, clipDur);
+            gain.gain.linearRampToValueAtTime(0.0001, clipAt + clipDur);
           }
         }
         // Volume automation is rendered as gain ramps (absolute 0..100).
@@ -1542,13 +1938,13 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           const gAt = (v: number) => Math.max(0.0001, (v / 100) * (masterVolume / 100));
           gain.gain.cancelScheduledValues(0);
           gain.gain.setValueAtTime(gAt(pts[0].v), 0);
-          pts.forEach(pt => gain.gain.linearRampToValueAtTime(gAt(pt.v), Math.min(pt.t, clipDur)));
+          pts.forEach(pt => gain.gain.linearRampToValueAtTime(gAt(pt.v), Math.min(pt.t, clipAt + clipDur)));
         }
         // Lane effects are rendered in the bounce too (same chain as live).
         const fx = createEffectChain(off, lane.effects);
         src.connect(gain); gain.connect(pan);
         pan.connect(fx.input); fx.output.connect(off.destination);
-        src.start(0);
+        src.start(clipAt, trimIn, clipDur);
       });
       srcMidi.forEach(lane => {
         const audible = stem ? true : (!lane.muted && (!anySolo || lane.solo));
@@ -1665,23 +2061,31 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     );
   };
 
-  const playheadPct = duration > 0 ? Math.min((currentTime / duration) * 100, 100) : 0;
-  const loopBand = duration > 0 && loopEnd > loopStart
-    ? { left: (loopStart / duration) * 100, width: ((loopEnd - loopStart) / duration) * 100 }
-    : null;
-
   const barDur = (60 / bpm) * beatsPerBar;
-  const totalBars = duration > 0 ? Math.max(1, Math.ceil(duration / barDur)) : 17;
-  const gridDur = duration > 0 ? duration : totalBars * barDur;
+  const effDuration = Math.max(
+    duration,
+    ...lanes.map(l => clipEndOf(l)),
+    ...midiLanes.flatMap(l => l.notes.map(n => n.end)),
+    loopEnd,
+    isRecording ? currentTime + barDur : 0,
+    0,
+  );
+  effDurationRef.current = effDuration;
+  const playheadPct = 0; // computed after gridDur below
+  const totalBars = effDuration > 0 ? Math.max(17, Math.ceil(effDuration / barDur)) : 17;
+  const gridDur = Math.max(effDuration, totalBars * barDur);
+  gridDurRef.current = gridDur;
+  const loopBand = loopEnd > loopStart ? { left: (loopStart / gridDur) * 100, width: ((loopEnd - loopStart) / gridDur) * 100 } : null;
   const barStep = totalBars > 64 ? 8 : totalBars > 32 ? 4 : totalBars > 20 ? 2 : 1;
   const barPct = (barDur / gridDur) * 100;
   const beatPct = ((60 / bpm) / gridDur) * 100;
   const gridBg = { backgroundImage: `repeating-linear-gradient(to right, rgba(212,175,55,.28) 0 1px, transparent 1px ${barPct}%), repeating-linear-gradient(to right, rgba(255,255,255,.06) 0 1px, transparent 1px ${beatPct}%)` };
+  const playheadPctReal = gridDur > 0 ? Math.min((currentTime / gridDur) * 100, 100) : 0;
   const seekFromRuler = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!duration) return;
+    if (suppressSeekRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const frac = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1);
-    const raw = frac * duration; const beat = 60 / bpm; seekAll(snapOn ? Math.round(raw / beat) * beat : raw);
+    const raw = frac * gridDur; const beat = 60 / bpm; seekAll(snapOn ? Math.round(raw / beat) * beat : raw);
   };
 
   return (
@@ -1731,15 +2135,23 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             {isPlaying ? <Pause size={16} className="fill-current text-white" /> : <Play size={16} className="fill-current text-black ml-0.5" />}
           </button>
           <button
+            onClick={() => void startRecording()}
+            title={isRecording ? 'Stop recording' : 'Record — mic take on the armed audio track (or new Vocal track); armed Inst track captures MIDI notes'}
+            className={`w-10 h-10 rounded-full flex items-center justify-center border transition-all ${isRecording ? 'bg-red-500 border-red-300 animate-pulse' : 'bg-white/[0.06] border-white/10 hover:border-red-400/60'}`}
+          >
+            <span className={`w-3.5 h-3.5 rounded-full ${isRecording ? 'bg-white' : 'bg-red-500'}`} />
+          </button>
+          {counting !== null && <span className="text-[11px] font-black text-amber-200 animate-pulse" title="Count-in">Count {counting}…</span>}
+          {isRecording && <span className="hidden md:flex items-center gap-1.5 text-[9px] font-black uppercase text-red-300"><span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" /> Rec <LevelMeter level={levels.mic || 0} height={22} /></span>}
+          <button
             onClick={() => {
-              if (!duration) return;
-              if (!loopOn) { setLoopStart(0); setLoopEnd(duration); }
+              if (!loopOn && loopEnd <= loopStart) { setLoopStart(0); setLoopEnd(effDuration || barDur * 4); }
               setLoopOn(!loopOn);
             }}
-            title="Loop"
+            title="Cycle / loop region — set In/Out at the playhead with the bracket buttons"
             className={`px-2 py-1 rounded text-[9px] font-black uppercase border transition-colors ${loopOn ? 'bg-amber-400/10 text-amber-300 border-amber-400/25' : 'bg-white/[0.06] backdrop-blur-md border-white/5 text-zinc-500 hover:text-zinc-300'}`}
           >
-            <span className="flex items-center gap-1"><Repeat size={10} /> Loop</span>
+            <span className="flex items-center gap-1"><Repeat size={10} /> Cycle</span>
           </button>
           <button
             onClick={() => setTypingOn(!typingOn)}
@@ -1748,7 +2160,9 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           >
             <span className="flex items-center gap-1"><Keyboard size={10} /> Keys</span>
           </button>
-          {[['Snap',snapOn,()=>setSnapOn(!snapOn),'Snap ruler clicks to the nearest beat'],['Mixer',mixerOpen,toggleMixer,'Collapse/expand the mixer'],['Browser',leftOpen,toggleBrowser,'Collapse/expand Browser (loops, session, generate)'],['Inspector',inspectorOpen,()=>setInspectorOpen(!inspectorOpen),'Show/hide channel inspector']].map(([label,on,fn,title]) => (
+          <button onClick={() => { setLoopStart(Math.round(currentTime / barDur) * barDur); if (loopEnd <= currentTime) setLoopEnd(Math.round(currentTime / barDur) * barDur + barDur * 4); setLoopOn(true); }} title="Set cycle In at playhead (snapped to bar)" className="hidden md:block px-2 py-1 rounded text-[9px] font-black bg-white/[0.06] border border-white/10 text-zinc-400 hover:text-amber-200">[ In</button>
+          <button onClick={() => { const out = Math.max(loopStart + barDur, Math.round(currentTime / barDur) * barDur); setLoopEnd(out); setLoopOn(true); }} title="Set cycle Out at playhead (snapped to bar)" className="hidden md:block px-2 py-1 rounded text-[9px] font-black bg-white/[0.06] border border-white/10 text-zinc-400 hover:text-amber-200">Out ]</button>
+          {[['Click',metronomeOn,()=>setMetronomeOn(!metronomeOn),'Metronome click on every beat, accent on the bar'],['Count-in',countInOn,()=>setCountInOn(!countInOn),'One-bar count-in before play/record'],['Snap',snapOn,()=>setSnapOn(!snapOn),'Snap ruler clicks to the nearest beat'],['Mixer',mixerOpen,toggleMixer,'Collapse/expand the mixer'],['Browser',leftOpen,toggleBrowser,'Collapse/expand Browser (loops, session, generate)'],['Inspector',inspectorOpen,()=>setInspectorOpen(!inspectorOpen),'Show/hide channel inspector']].map(([label,on,fn,title]) => (
             <button key={label as string} onClick={fn as () => void} title={title as string} className={`hidden md:block px-2.5 py-1 rounded-full text-[9px] font-black uppercase border backdrop-blur-md transition-colors ${on ? 'bg-amber-400/15 text-amber-200 border-amber-400/30' : 'bg-white/[0.05] border-white/10 text-zinc-500 hover:text-zinc-200'}`}>{label as string}</button>
           ))}
           {/* LCD — timecode · bar/beat · tempo · signature, like Stephen's Logic shot */}
@@ -1757,7 +2171,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{barBeat(currentTime, bpm, beatsPerBar)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest">bar.beat</span></span>
             <span className="text-[13px] leading-none font-mono text-amber-200 font-extrabold tabular-nums">{bpm.toFixed(4)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest font-sans">Keep Tempo</span></span>
             <span className="text-[13px] leading-none font-mono text-zinc-200 font-bold">{timeSignature}<span className="block text-[8px] text-zinc-500">/16</span></span>
-            <span className="text-[8px] font-mono text-zinc-500 leading-tight">No In<br/>No Out</span>
+            <span className="text-[8px] font-mono text-zinc-500 leading-tight">{loopOn ? `In ${fmtTime(loopStart)}` : 'No In'}<br/>{loopOn ? `Out ${fmtTime(loopEnd)}` : 'No Out'}</span>
           </div>
         </div>
 
@@ -2185,7 +2599,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   <div key={strip.label} className="rounded-md border border-white/10 bg-black/40 px-2 py-2 flex flex-col items-center gap-1">
                     <span className="text-[9px] font-bold text-zinc-300 truncate w-full text-center">{strip.label}</span>
                     <span className="text-[8px] text-zinc-500">Group</span><span className="text-[8px] font-bold text-amber-300">Read</span>
-                    <div className="h-[110px] flex items-center justify-center gap-0.5"><DbScale height={110} /><input type="range" min="0" max="100" value={strip.vol} onChange={e=>strip.set(parseInt(e.target.value))} className="w-[110px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${strip.label} fader — ${volToDb(strip.vol)}`} /></div>
+                    <div className="h-[110px] flex items-center justify-center gap-0.5"><DbScale height={110} /><LevelMeter level={levels[strip.label === 'Stereo Out' ? 'master' : (selectedLane?.id || selectedMidiLaneId || '')] || 0} height={110} /><input type="range" min="0" max="100" value={strip.vol} onChange={e=>strip.set(parseInt(e.target.value))} className="w-[110px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${strip.label} fader — ${volToDb(strip.vol)}`} /></div>
                     <span className="text-[9px] font-mono text-amber-100">{volToDb(strip.vol)} <span className="text-zinc-500">· {strip.vol}%</span></span>
                   </div>))}
               </div>
@@ -2202,6 +2616,24 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               {loadedSong && <span className="text-[10px] font-bold text-zinc-300 truncate max-w-[300px]">{loadedSong.title} · {loadedSong.genre}</span>}
             </div>
             <div className="flex items-center gap-2">
+              <span className="hidden lg:flex items-center gap-1 text-[9px] font-black uppercase text-zinc-500" title="Timeline horizontal zoom">
+                Zoom
+                <button onClick={() => setZoomPx(z => (z === 0 ? 24 : Math.max(4, Math.round(z / 1.5))))} className="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200">−</button>
+                <input type="range" min="0" max="80" value={zoomPx} onChange={e => setZoomPx(parseInt(e.target.value))} className="w-20 accent-[#d4af37] h-1 cursor-pointer" />
+                <button onClick={() => setZoomPx(z => Math.min(80, z === 0 ? 24 : Math.round(z * 1.5)))} className="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200">+</button>
+                <button onClick={() => setZoomPx(0)} className={`px-1.5 py-0.5 rounded ${zoomPx === 0 ? 'bg-amber-400/25 text-amber-100' : 'bg-white/10 text-zinc-300'}`}>Fit</button>
+              </span>
+              {selectedLane && (
+                <>
+                  <button onClick={() => splitLaneAtPlayhead(selectedLane)} title="Split selected clip at the playhead" className="h-7 px-2 bg-white/[0.06] hover:bg-white/10 text-[10px] font-black uppercase text-zinc-200 rounded border border-white/10 flex items-center gap-1"><Scissors size={11} /> Split</button>
+                  <button onClick={() => duplicateLane(selectedLane)} title="Duplicate selected clip right after itself" className="h-7 px-2 bg-white/[0.06] hover:bg-white/10 text-[10px] font-black uppercase text-zinc-200 rounded border border-white/10">Duplicate</button>
+                  {selectedLane.takes && selectedLane.takes.length > 0 && (
+                    <select value={selectedLane.activeTakeId || ''} onChange={e => selectTake(selectedLane, e.target.value)} title="Comp: pick which take plays on this track" className="h-7 bg-red-500/10 border border-red-400/30 rounded px-1.5 text-[10px] font-bold text-red-200 outline-none cursor-pointer">
+                      {selectedLane.takes.map(t => <option key={t.id} value={t.id} className="bg-zinc-900">{t.name} · {fmtTime(t.clipStart)}</option>)}
+                    </select>
+                  )}
+                </>
+              )}
               <input ref={fileInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) addUploadLane(f); }} />
               <input ref={midiFileInputRef} type="file" accept=".mid,.midi,audio/midi" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importMidiFile(f); }} />
               <button onClick={() => fileInputRef.current?.click()} className="h-7 px-2.5 bg-white/[0.06] backdrop-blur-md hover:bg-white/10 text-[10px] font-black uppercase tracking-wider text-zinc-300 rounded border border-white/5 flex items-center gap-1 transition-colors">
@@ -2237,9 +2669,11 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             </div>
           </div>
 
-          {/* Ruler — click to seek; loop band + playhead overlay */}
+          <div className="flex-1 min-h-0 overflow-auto custom-scrollbar flex flex-col">
+          <div className="flex flex-col min-h-full" style={{ width: zoomPx > 0 ? `${Math.max(900, 292 + gridDur * zoomPx)}px` : '100%' }}>
+          {/* Ruler — click to seek; cycle band + playhead overlay */}
           <div className="h-9 bg-white/[0.03] backdrop-blur-xl border-b border-white/5 flex relative shrink-0 select-none">
-            <div className="w-[292px] h-full border-r border-white/5 bg-white/[0.03] shrink-0 flex items-center px-3">
+            <div className="w-[292px] h-full border-r border-white/5 bg-[#121110] shrink-0 flex items-center px-3 sticky left-0 z-30">
               <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest font-mono">Tracks · bars</span>
             </div>
             <div className="flex-1 h-full relative cursor-pointer" onClick={seekFromRuler}>
@@ -2254,7 +2688,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   <span className="absolute top-0.5 left-1 text-[7px] font-black text-amber-300 uppercase tracking-widest">Loop</span>
                 </div>
               )}
-              <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500 z-20 pointer-events-none shadow-[0_0_12px_rgba(239,68,68,0.7)]" style={{ left: `${playheadPct}%` }}>
+              <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500 z-20 pointer-events-none shadow-[0_0_12px_rgba(239,68,68,0.7)]" style={{ left: `${playheadPctReal}%` }}>
                 <div className="w-2.5 h-2.5 bg-red-500 rounded-full -ml-[4.5px] -mt-0.5 border border-white/20 shadow-md"></div>
               </div>
             </div>
@@ -2262,7 +2696,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
 
           {/* Section strip — Suno-style structure overlaid on the timeline */}
           <div className="h-9 bg-white/[0.03] border-b border-white/5 flex relative shrink-0 select-none">
-            <div className="w-[292px] h-full border-r border-white/5 bg-white/[0.03] shrink-0 flex items-center px-3">
+            <div className="w-[292px] h-full border-r border-white/5 bg-[#121110] shrink-0 flex items-center px-3 sticky left-0 z-30">
               <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest font-mono">Sections</span>
             </div>
             <div className="flex-1 h-full relative flex">
@@ -2272,30 +2706,30 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   onClick={() => seekAll(sec.start)}
                   title={`Seek to ${sec.label} (${fmtTime(sec.start)}) — timing approximate`}
                   className={`h-full border-r border-white/5 px-2 text-left truncate transition-colors ${activeSection?.id === sec.id ? 'bg-amber-400/20 text-amber-200' : 'text-zinc-400 hover:bg-white/5'}`}
-                  style={{ width: `${Math.max(6, ((sec.end - sec.start) / duration) * 100)}%` }}
+                  style={{ width: `${Math.max(2, ((sec.end - sec.start) / gridDur) * 100)}%` }}
                 >
                   <span className="text-[9px] font-black uppercase tracking-wide truncate block">{sec.label}</span>
                 </button>
               ))}
-              {duration === 0 && <span className="text-[9px] text-zinc-600 px-3 self-center">Load a song to see its sections here.</span>}
+              {duration === 0 && <span className="text-[9px] text-zinc-600 px-3 self-center">Load a song to see its sections — or arm a track and record.</span>}
             </div>
           </div>
 
           {/* Lanes */}
-          <div className="flex-1 overflow-y-auto custom-scrollbar relative">
+          <div className="flex-1 relative">
             {lanes.length === 0 && midiLanes.length === 0 && (
               <div className="h-full flex flex-col items-center justify-center text-center gap-2 p-4" style={gridBg}>
                 <Music size={28} className="text-zinc-700" />
                 <p className="text-xs font-bold uppercase tracking-widest text-zinc-500">Studio empty</p>
-                <p className="text-[11px] text-zinc-600 max-w-sm leading-relaxed">Add an Inst track (+ MIDI track above), load a song from the Browser, or upload audio — every lane plays in sync through one mix bus.</p>
+                <p className="text-[11px] text-zinc-600 max-w-sm leading-relaxed">Press ● to record a vocal take, add an Inst track, load a song from the Browser, or upload audio — every lane plays in sync through one mix bus.</p>
               </div>
             )}
             {lanes.filter(l => !l.hidden).map((lane, laneIdx) => {
               const isSelected = selectedLaneId === lane.id;
               const lanePeaks = peaks[lane.id] || seededPeaks(lane.id, 96);
               const laneDur = laneDurations[lane.id] || duration || 30;
-              const fadeInPct = lane.fadeIn > 0 ? Math.min(50, (lane.fadeIn / laneDur) * 100) : 0;
-              const fadeOutPct = lane.fadeOut > 0 ? Math.min(50, (lane.fadeOut / laneDur) * 100) : 0;
+              const fadeInPct = lane.fadeIn > 0 ? Math.min(50, (lane.fadeIn / Math.max(0.1, clipLenOf(lane) || laneDur)) * 100) : 0;
+              const fadeOutPct = lane.fadeOut > 0 ? Math.min(50, (lane.fadeOut / Math.max(0.1, clipLenOf(lane) || laneDur)) * 100) : 0;
               return (
                 <div
                   key={lane.id}
@@ -2305,7 +2739,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   className={`h-[68px] border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
                   title="Double-click for Clip Settings · Right-click to rename"
                 >
-                  <div className={`w-[292px] h-full border-r border-white/5 flex shrink-0 select-none ${isSelected ? 'bg-white/[0.07]' : 'bg-white/[0.03]'}`}>
+                  <div className={`w-[292px] h-full border-r border-white/5 flex shrink-0 select-none sticky left-0 z-30 ${isSelected ? 'bg-[#1c1a14]' : 'bg-[#121110]'}`}>
                     <div className="w-[18px] shrink-0 flex items-start justify-center pt-2 text-[10px] font-bold text-black" style={{ background: lane.color }}>{laneIdx + 1}</div>
                     <div className="flex-1 min-w-0 flex flex-col justify-center px-2.5 gap-1">
                     <div className="flex items-center justify-between gap-1">
@@ -2349,8 +2783,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                       >
                         S
                       </button>
-                      <button disabled title="Record-arm: recording input is not connected yet" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed shrink-0">R</button>
-                      <button disabled title="Input monitoring: no live input is connected yet (MIDI controller plays live below)" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed shrink-0">I</button>
+                      <button onClick={(e) => { e.stopPropagation(); setLanes(prev => prev.map(l => ({ ...l, armed: l.id === lane.id ? !l.armed : false }))); }} title="Record-arm this track for mic takes (● in transport records)" className={`w-6 h-5 rounded text-[8px] font-black shrink-0 transition-colors ${lane.armed ? 'bg-red-500 text-white animate-pulse' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}>R</button>
+                      <button onClick={(e) => { e.stopPropagation(); setMicMonitorOn(!micMonitorOn); showToast(!micMonitorOn ? 'Input monitoring on for the next recording — use headphones to avoid feedback.' : 'Input monitoring off.'); }} title="Input monitoring while recording (headphones recommended)" className={`w-6 h-5 rounded text-[8px] font-black shrink-0 transition-colors ${micMonitorOn && lane.armed ? 'bg-amber-400 text-black' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}>I</button>
                       <input
                         type="range" min="0" max="100" value={lane.volume}
                         onClick={(e) => e.stopPropagation()}
@@ -2362,53 +2796,36 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                     </div>
                   </div>
                   <div className="flex-1 relative bg-black/25 overflow-hidden h-full" style={gridBg} data-lane-wave onClick={seekFromRuler}>
-                    <span className="absolute top-1 left-2 z-10 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/50 border border-white/10 backdrop-blur-md" style={{ color: lane.color }}>{lane.name} · audio clip</span>
-                    <div className="absolute inset-0 flex items-center px-3 gap-[1.5px]">
-                      {lanePeaks.map((p, i) => {
-                        const played = duration > 0 && (i / lanePeaks.length) * 100 <= playheadPct;
-                        return (
-                          <div
-                            key={i}
-                            className="flex-1 rounded-sm"
-                            style={{ height: `${Math.max(8, p * 52)}px`, backgroundColor: played ? lane.color : `${lane.color}55`, opacity: lane.muted ? 0.25 : 1 }}
-                          />
-                        );
-                      })}
+                    {(() => {
+                      const cStart = clipStartOf(lane);
+                      const cLen = Math.max(0.1, clipLenOf(lane) || laneDur);
+                      const srcDur = laneDurations[lane.id] || laneDur || 1;
+                      const trimL = trimStartOf(lane) / srcDur;
+                      const trimR = Math.min(1, trimEndOf(lane) / srcDur || 1);
+                      const visPeaks = lanePeaks.slice(Math.floor(trimL * lanePeaks.length), Math.max(Math.floor(trimL * lanePeaks.length) + 1, Math.ceil(trimR * lanePeaks.length)));
+                      return (
+                    <div
+                      className={`absolute top-1 bottom-1 rounded-md border ${isSelected ? 'border-amber-300/70' : 'border-white/15'} bg-black/35 overflow-hidden cursor-grab active:cursor-grabbing`}
+                      style={{ left: `${(cStart / gridDur) * 100}%`, width: `${Math.max(1.2, (cLen / gridDur) * 100)}%` }}
+                      onPointerDown={startClipDrag(lane, 'move')}
+                      title={`${lane.name} — drag to move · edge handles trim · Split button cuts at playhead`}
+                    >
+                      <span className="absolute top-0.5 left-1.5 z-10 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/50 border border-white/10 backdrop-blur-md pointer-events-none" style={{ color: lane.color }}>{lane.name}{lane.takes && lane.takes.length > 1 ? ` · ${lane.takes.find(t => t.id === lane.activeTakeId)?.name || ''}` : ''}</span>
+                      <div className="absolute inset-0 flex items-center px-1 gap-[1.5px] pointer-events-none">
+                        {visPeaks.map((pk, i) => {
+                          const tAt = cStart + (i / Math.max(1, visPeaks.length)) * cLen;
+                          const played = currentTime >= tAt;
+                          return <div key={i} className="flex-1 rounded-sm" style={{ height: `${Math.max(8, pk * 46)}px`, backgroundColor: played ? lane.color : `${lane.color}55`, opacity: lane.muted ? 0.25 : 1 }} />;
+                        })}
+                      </div>
+                      {fadeInPct > 0 && <div className="absolute top-0 bottom-0 left-0 bg-white/[0.06] border-r border-amber-300/50 pointer-events-none" style={{ width: `${fadeInPct}%` }} />}
+                      {fadeOutPct > 0 && <div className="absolute top-0 bottom-0 right-0 bg-white/[0.06] border-l border-amber-300/50 pointer-events-none" style={{ width: `${fadeOutPct}%` }} />}
+                      <div onPointerDown={startClipDrag(lane, 'trim-l')} title="Trim clip start" className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize z-20 bg-gradient-to-r from-amber-300/50 to-transparent hover:from-amber-300/80" />
+                      <div onPointerDown={startClipDrag(lane, 'trim-r')} title="Trim clip end" className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize z-20 bg-gradient-to-l from-amber-300/50 to-transparent hover:from-amber-300/80" />
                     </div>
-                    <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500/80 pointer-events-none" style={{ left: `${playheadPct}%` }}></div>
-                    {/* Fade overlays + draggable curve handles */}
-                    {fadeInPct > 0 && (
-                      <div className="absolute top-0 bottom-0 left-0 bg-white/[0.06] border-r border-amber-300/50 pointer-events-none" style={{ width: `${fadeInPct}%` }}>
-                        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 40" preserveAspectRatio="none">
-                          <path d={fadePath(lane.fadeCurve, 'in')} fill="none" stroke="#fb923c" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-                        </svg>
-                      </div>
-                    )}
-                    {fadeOutPct > 0 && (
-                      <div className="absolute top-0 bottom-0 right-0 bg-white/[0.06] border-l border-amber-300/50 pointer-events-none" style={{ width: `${fadeOutPct}%` }}>
-                        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 40" preserveAspectRatio="none">
-                          <path d={fadePath(lane.fadeCurve, 'out')} fill="none" stroke="#fb923c" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-                        </svg>
-                      </div>
-                    )}
-                    {fadeInPct > 0 && (
-                      <div
-                        onPointerDown={startFadeDrag(lane, 'in')}
-                        onClick={(e) => e.stopPropagation()}
-                        className="absolute top-1 w-3 h-3 rounded-full bg-amber-300 border border-white/60 cursor-ew-resize z-10 shadow"
-                        style={{ left: `calc(${fadeInPct}% - 6px)` }}
-                        title={`Fade in ${lane.fadeIn.toFixed(1)}s (${lane.fadeCurve}) — drag to change length`}
-                      />
-                    )}
-                    {fadeOutPct > 0 && (
-                      <div
-                        onPointerDown={startFadeDrag(lane, 'out')}
-                        onClick={(e) => e.stopPropagation()}
-                        className="absolute top-1 w-3 h-3 rounded-full bg-amber-300 border border-white/60 cursor-ew-resize z-10 shadow"
-                        style={{ right: `calc(${fadeOutPct}% - 6px)` }}
-                        title={`Fade out ${lane.fadeOut.toFixed(1)}s (${lane.fadeCurve}) — drag to change length`}
-                      />
-                    )}
+                      );
+                    })()}
+                    <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500/80 pointer-events-none z-10" style={{ left: `${playheadPctReal}%` }}></div>
                   </div>
                 </div>
               );
@@ -2419,7 +2836,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               const pitches = lane.notes.map(n => n.pitch);
               const low = pitches.length > 0 ? Math.min(...pitches) - 1 : 48;
               const high = pitches.length > 0 ? Math.max(...pitches) + 1 : 71;
-              const laneLen = Math.max(duration || 30, ...lane.notes.map(n => n.end), 8);
+              const laneLen = gridDur;
               return (
                 <div
                   key={lane.id}
@@ -2428,7 +2845,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   className={`h-[68px] border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
                   title="MIDI lane — double-click to open the piano roll"
                 >
-                  <div className={`w-[292px] h-full border-r border-white/5 flex shrink-0 select-none ${isSelected ? 'bg-white/[0.07]' : 'bg-white/[0.03]'}`}>
+                  <div className={`w-[292px] h-full border-r border-white/5 flex shrink-0 select-none sticky left-0 z-30 ${isSelected ? 'bg-[#1c1a14]' : 'bg-[#121110]'}`}>
                     <div className="w-[18px] shrink-0 flex items-start justify-center pt-2 text-[10px] font-bold text-black" style={{ background: lane.color }}>{lanes.filter(l => !l.hidden).length + midiIdx + 1}</div>
                     <div className="flex-1 min-w-0 flex flex-col justify-center px-2.5 gap-1">
                     <div className="flex items-center justify-between gap-1">
@@ -2454,8 +2871,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                       >
                         S
                       </button>
-                      <button disabled title="Record-arm: recording input is not connected yet" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed shrink-0">R</button>
-                      <button disabled title="Input monitoring: no live input is connected yet (MIDI controller plays live below)" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed shrink-0">I</button>
+                      <button onClick={(e) => { e.stopPropagation(); setMidiLanes(prev => prev.map(l => ({ ...l, armed: l.id === lane.id ? !l.armed : false }))); if (!typingOn) setTypingOn(true); }} title="Record-arm: typing keys / MIDI controller notes are captured into this track while transport plays" className={`w-6 h-5 rounded text-[8px] font-black shrink-0 transition-colors ${lane.armed ? 'bg-red-500 text-white animate-pulse' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}>R</button>
+                      <button onClick={(e) => { e.stopPropagation(); setTypingOn(true); }} title="Input: musical typing + Web MIDI controller (connect below)" className={`w-6 h-5 rounded text-[8px] font-black shrink-0 transition-colors ${typingOn ? 'bg-amber-400 text-black' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}>I</button>
                       <input
                         type="range" min="0" max="100" value={lane.volume}
                         onClick={(e) => e.stopPropagation()}
@@ -2498,7 +2915,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                         title={`${midiName(note.pitch)} · ${note.start.toFixed(2)}s`}
                       />
                     ))}
-                    <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500/80 pointer-events-none" style={{ left: `${playheadPct}%` }}></div>
+                    <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500/80 pointer-events-none" style={{ left: `${playheadPctReal}%` }}></div>
                     {lane.notes.length === 0 && <span className="absolute inset-0 flex items-center justify-center text-[9px] text-zinc-600">No notes — open the piano roll to add some.</span>}
                   </div>
                 </div>
@@ -2526,13 +2943,15 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   Connect controller
                 </button>
               )}
-              <span className="text-[9px] text-zinc-600 leading-snug">Plays the synth preview voice live. Recording from a controller is not supported yet.</span>
+              <span className="text-[9px] text-zinc-600 leading-snug">Plays the synth preview voice live — arm an Inst track (R), press play/●, and controller + typing notes record into the piano roll.</span>
             </div>
             <p className="text-[9px] text-zinc-600 px-4 py-3 leading-relaxed">
               Waveforms show real decoded peaks when the file can be read; otherwise a placeholder pattern is drawn. Section timings are proportional to the lyrics and approximate — the audio itself is the truth. MIDI lanes use a simple synth preview voice, not a sampled instrument.
             </p>
           </div>
 
+          </div>
+          </div>
           {/* PIANO ROLL — edits the selected MIDI lane */}
           {editingMidiLaneId && (() => {
             const lane = midiLanes.find(l => l.id === editingMidiLaneId);
@@ -2593,12 +3012,13 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   return (
                     <button
                       key={k}
-                      onPointerDown={() => { if (arpOn) { arpHeldRef.current.set(k, midi); startArpTimer(); } else { playTypingNote(k, midi); } setHeldKeys(prev => (prev.includes(k) ? prev : [...prev, k])); }}
+                      onPointerDown={() => { if (arpOn) { arpHeldRef.current.set(k, midi); startArpTimer(); } else { playTypingNote(k, midi); captureNoteOn(`type-${k}`, midi, 90); } setHeldKeys(prev => (prev.includes(k) ? prev : [...prev, k])); }}
                       onPointerUp={() => {
                         if (arpOn) { arpHeldRef.current.delete(k); } else {
                           const stops = typingVoicesRef.current.get(k);
                           stops?.forEach(s => { try { s(); } catch { /* noop */ } });
                           typingVoicesRef.current.delete(k);
+                          captureNoteOff(`type-${k}`);
                         }
                         setHeldKeys(prev => prev.filter(x => x !== k));
                       }}
@@ -2607,6 +3027,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                           const stops = typingVoicesRef.current.get(k);
                           stops?.forEach(s => { try { s(); } catch { /* noop */ } });
                           typingVoicesRef.current.delete(k);
+                          captureNoteOff(`type-${k}`);
                         }
                         setHeldKeys(prev => prev.filter(x => x !== k));
                       }}
@@ -2629,17 +3050,17 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           <button onClick={toggleMixer} aria-expanded={mixerOpen} title={mixerOpen?'Collapse mixer':'Expand mixer'} className="w-full flex items-center gap-2 mb-1.5 text-left">
             <span className="text-amber-300 text-[10px]">{mixerOpen?'▾':'▸'}</span>
             <span className="text-[11px] font-bold text-zinc-200">Edit ▾&nbsp;&nbsp;Options ▾&nbsp;&nbsp;View ▾</span><span className="text-[10px] text-zinc-500 hidden xl:inline">Sends on Faders: Off</span><span className="hidden md:flex rounded bg-black/50 border border-white/10 p-0.5 text-[10px]"><span className="px-2 py-0.5 text-zinc-400">Single</span><span className="px-2 py-0.5 rounded bg-gradient-to-r from-amber-200 to-[#d4af37] text-black font-bold">Tracks</span><span className="px-2 py-0.5 text-zinc-400">All</span></span><span className="text-[9px] font-black uppercase tracking-[0.25em] text-amber-200">Mixer</span>
-            <span className="text-[9px] text-zinc-500">{mixerOpen?'Faders, pan, mute & solo are live on the mix bus. No level meters yet — fader position only.':`${lanes.length+midiLanes.length} tracks + Stereo Out / Master — tap to expand`}</span>
+            <span className="text-[9px] text-zinc-500">{mixerOpen?'Faders, pan, mute, solo & live analyser level meters are on the mix bus.':`${lanes.length+midiLanes.length} tracks + Stereo Out / Master — tap to expand`}</span>
             <span className="ml-auto text-[9px] font-black uppercase text-zinc-400">{mixerOpen?'Collapse':'Expand'}</span>
           </button>
           {mixerOpen && (<>
           <div className="flex gap-1.5 overflow-x-auto custom-scrollbar pb-1 flex-1 min-h-0 items-stretch">
             <div className="w-[76px] shrink-0 flex flex-col justify-between py-2 text-right text-[9px] text-zinc-500"><span>Setting</span><span>EQ</span><span>MIDI FX</span><span>Input</span><span>Audio FX</span><span>Sends</span><span>Output</span><span>Group</span><span>Automation</span><span>Track Icon</span><span>Pan</span><span>dB</span><span className="flex-1" /><span>Mute / Solo</span><span>Name</span></div>
             {lanes.map(lane => (
-              <div key={lane.id} onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }} className={`w-[96px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`}>
+              <div key={lane.id} onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }} className={`w-[104px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`}>
                 <span className="w-full h-4 rounded-sm bg-white/[0.07]" /><span className="w-full text-center text-[8px] font-bold rounded-sm bg-amber-400/25 text-amber-100 py-0.5">Audio In</span><span className="w-full h-4 rounded-sm bg-white/[0.05]" />
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
-                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></div>
+                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><LevelMeter level={levels[lane.id] || 0} height={170} /><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></div>
                 <span className="text-[9px] font-mono text-amber-100">{volToDb(lane.volume)} <span className="text-zinc-500">· {lane.volume}%</span></span>
                 <input type="range" min="-100" max="100" value={lane.pan} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { pan: parseInt(e.target.value) })} className="w-full accent-[#d4af37] cursor-pointer h-1" title="Pan" />
                 <span className="text-[8px] font-mono text-zinc-500">{lane.pan > 0 ? `R${lane.pan}` : lane.pan < 0 ? `L${Math.abs(lane.pan)}` : 'C'}</span>
@@ -2650,10 +3071,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               </div>
             ))}
             {midiLanes.map(lane => (
-              <div key={lane.id} onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }} onDoubleClick={() => setEditingMidiLaneId(lane.id)} className={`w-[96px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedMidiLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`} title="Double-click to open piano roll">
+              <div key={lane.id} onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }} onDoubleClick={() => setEditingMidiLaneId(lane.id)} className={`w-[104px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedMidiLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`} title="Double-click to open piano roll">
                 <span className="w-full h-4 rounded-sm bg-white/[0.07]" /><span className="w-full text-center text-[8px] font-bold rounded-sm bg-amber-400/25 text-amber-100 py-0.5">SwCafe Inst</span><span className="w-full h-4 rounded-sm bg-white/[0.05]" />
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
-                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></div>
+                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><LevelMeter level={levels[lane.id] || 0} height={170} /><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></div>
                 <span className="text-[9px] font-mono text-amber-100">{volToDb(lane.volume)} <span className="text-zinc-500">· {lane.volume}%</span></span>
                 <input type="range" min="-100" max="100" value={lane.pan} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { pan: parseInt(e.target.value) })} className="w-full accent-[#d4af37] cursor-pointer h-1" title="Pan" />
                 <span className="text-[8px] font-mono text-zinc-500">{lane.pan > 0 ? `R${lane.pan}` : lane.pan < 0 ? `L${Math.abs(lane.pan)}` : 'C'}</span>
@@ -2663,10 +3084,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                 </div>
               </div>
             ))}
-            <div className="w-[96px] shrink-0 rounded-md border border-amber-400/40 bg-amber-400/[0.08] backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1">
+            <div className="w-[104px] shrink-0 rounded-md border border-amber-400/40 bg-amber-400/[0.08] backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1">
               <span className="text-[8px] font-black uppercase tracking-wider text-amber-200">Master</span>
               <span className="text-[10px] font-bold text-amber-100">Stereo Out</span>
-              <div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><input type="range" min="0" max="100" value={masterVolume} onChange={e => setMasterVolume(parseInt(e.target.value))} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`Master fader — ${volToDb(masterVolume)}`} /></div>
+              <div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><LevelMeter level={levels.master || 0} height={170} /><input type="range" min="0" max="100" value={masterVolume} onChange={e => setMasterVolume(parseInt(e.target.value))} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`Master fader — ${volToDb(masterVolume)}`} /></div>
               <span className="text-[9px] font-mono text-amber-100">{volToDb(masterVolume)} <span className="text-zinc-500">· {masterVolume}%</span></span>
               <span className="text-[8px] text-zinc-500 text-center leading-tight">Bounce Mix exports this bus</span>
             </div>
@@ -2843,7 +3264,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                 </div>
                 <div className="rounded-xl bg-red-500/[0.06] border border-red-400/20 p-3.5 space-y-1">
                   <span className="text-[10px] font-black uppercase tracking-wider text-red-300 block">Not connected yet — honest list</span>
-                  <p className="text-[10px] text-zinc-400 leading-relaxed">Mic recording, takes & comping · clip trim/split/drag · Flex time/pitch · stem splitter · AI session players · loop/one-shot sample pack · level meters. Everything else in the guide is real and wired.</p>
+                  <p className="text-[10px] text-zinc-400 leading-relaxed">Flex time/pitch (pitch-preserving) · stem splitter · AI session players · loop/one-shot sample pack. Mic recording/takes/comp, MIDI capture, clip drag/trim/split, cycle, metronome/count-in, zoom and level meters are real. Recorded takes are session-only (bounce/export to keep them).</p>
                 </div>
               </>
             )}

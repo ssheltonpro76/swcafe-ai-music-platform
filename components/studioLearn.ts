@@ -70,8 +70,8 @@ export const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'record', title: '6 · Recording vocals & instruments',
     steps: [
-      { id: 'rec-mic', label: 'Mic recording & takes', hint: 'Not connected yet: Studio cannot record from your microphone, stack takes, or comp (pick best lines from takes). Record in your usual app, then upload the file as a lane here.', notConnected: true },
-      { id: 'rec-midi', label: 'MIDI controller plays live', hint: 'Connect a MIDI controller to play the preview synth live. Recording those notes into a lane is not connected yet — draw notes in the piano roll instead.', notConnected: true },
+      { id: 'rec-mic', label: 'Mic recording & takes', hint: 'Arm a track (R) or just press ● — allow mic access, count-in if you want it, sing, press ●/Space to stop. Record again to stack takes; comp by picking the take in the grid header. Takes are session-only: bounce/export to keep them.' },
+      { id: 'rec-midi', label: 'Record MIDI notes', hint: 'Arm an Inst track (R), press play or ●, and play the typing keys or a connected MIDI controller — notes are captured into the piano roll (quantize setting applies).' },
       { id: 'rec-import', label: 'Import MIDI files', hint: 'Import MIDI turns a .mid file into editable Inst lanes you can quantize, transpose and bounce.' },
     ],
   },
@@ -87,7 +87,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     steps: [
       { id: 'edit-clip', label: 'Clip settings: pitch, stretch, fades, reverse', hint: 'Select a lane → Clip Settings. Pitch/stretch are rate-based (tempo and pitch move together), fades have curve shapes, reverse re-encodes the clip for the session.' },
       { id: 'edit-quantize', label: 'Quantize MIDI notes', hint: 'Inspector → Region Defaults sets ruler snap (Off/1/4/1/8/1/16). In the piano roll, Quantize 1/4 snaps note starts to the grid; ± octave transposes.', action: 'inspector', actionLabel: 'Open Inspector' },
-      { id: 'edit-split', label: 'Trim / split / drag clips', hint: 'Not connected yet: lanes are full-length — no drag offset, trim handles or split-at-playhead. Use fades, loop and section loops to shape playback today.', notConnected: true },
+      { id: 'edit-split', label: 'Trim / split / drag clips', hint: 'Drag a clip to move it, drag its gold edges to trim, Split cuts at the playhead, Duplicate copies it after itself. Snap keeps moves on the beat.' },
       { id: 'edit-flex', label: 'Flex time/pitch', hint: 'Not connected yet: there is no time-stretch that keeps pitch (or pitch-shift that keeps tempo). Rate-based stretch is the honest tool available.', notConnected: true },
       { id: 'edit-stem', label: 'Stem splitter', hint: 'Not connected yet: Studio cannot separate a mixed song into vocal/drums/bass stems. Export Stems exports your own lanes one by one — that part is real.', notConnected: true },
     ],
@@ -95,7 +95,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'mix', title: '9 · Mix: volume, pan, EQ, compression, reverb, delay, automation',
     steps: [
-      { id: 'mix-levels', label: 'Balance volume & pan first', hint: 'Mixer faders set level, pan knobs place tracks left/right. Solo (S) hears one track, Mute (M) silences it. No level meters yet — judge by ear and fader position.', action: 'mixer', actionLabel: 'Toggle Mixer' },
+      { id: 'mix-levels', label: 'Balance volume & pan first', hint: 'Mixer faders set level, pan knobs place tracks left/right. Solo (S) hears one track, Mute (M) silences it. Live level meters beside each fader show real analyser peaks — keep them out of the red.', action: 'mixer', actionLabel: 'Toggle Mixer' },
       { id: 'mix-fx', label: 'Add effects in the Inspector rack', hint: 'Select a track, then add EQ/compression-style inserts, chorus, auto-pan, delay or reverb. The Plugin Builder matches words like “warm hall reverb” to real presets.', action: 'inspector', actionLabel: 'Open Inspector' },
       { id: 'mix-auto', label: 'Automate volume over time', hint: 'Automation panel: add points at the playhead for the selected track and Studio rides the fader between them — live and in the bounce. Classic move: dip the bed under the vocal, lift the chorus.' },
       { id: 'mix-master', label: 'Watch the Stereo Out', hint: 'The gold Stereo Out strip is your master. If the mix distorts, pull track faders down before touching master volume.' },
@@ -126,7 +126,7 @@ export const GLOSSARY: { term: string; meaning: string }[] = [
   { term: 'Bar / beat', meaning: 'A bar groups beats (4 in 4/4). The LCD reads bar.beat, e.g. 009.3.' },
   { term: 'Quantize', meaning: 'Snapping notes or clicks onto the musical grid.' },
   { term: 'Swing', meaning: 'Delaying off-beats slightly so a pattern grooves instead of marching.' },
-  { term: 'Comping', meaning: 'Picking the best lines from several takes into one performance. Not connected in SwCafe yet.' },
+  { term: 'Comping', meaning: 'Picking the best take for a track. In SwCafe: record stacked takes on an armed track, then choose the take in the grid header.' },
   { term: 'Stem', meaning: 'One lane exported alone (just drums, just vocal) for remixing.' },
   { term: 'Bounce', meaning: 'Rendering the whole mix down to a single audio file.' },
   { term: 'Automation', meaning: 'Volume (or other) changes drawn over time that play back by themselves.' },
@@ -137,7 +137,7 @@ export const GLOSSARY: { term: string; meaning: string }[] = [
 export const FAQ: { q: string; a: string }[] = [
   { q: 'Why does my uploaded lane vanish after reload?', a: 'Uploads are session-only files in your browser. Project save keeps the lane setup and flags the missing file so you can re-add it.' },
   { q: 'Why does stretch change the pitch too?', a: 'SwCafe stretch is rate-based, like speeding a tape. Pitch-preserving Flex-style stretch is not connected yet.' },
-  { q: 'Can I record my vocal here?', a: 'Not yet — mic recording, takes and comping are labeled not connected. Record elsewhere, upload the file as a lane.' },
+  { q: 'Can I record my vocal here?', a: 'Yes — press ●, allow mic access, sing over the transport. Arm a track (R) to stack takes and comp. Takes live in this session, so bounce or export stems to keep them.' },
   { q: 'How do I get my beat into the song?', a: 'Build it in the Step Sequencer at your BPM, then “Add as track” renders a looping lane you can mix, automate and bounce.' },
   { q: 'What is the difference between Bounce and Stems?', a: 'Bounce is one finished mix file. Stems are each lane alone, for remixes or another producer.' },
 ];
