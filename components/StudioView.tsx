@@ -131,7 +131,7 @@ interface LaneNodes {
 }
 
 /** Vertical level meter fed by a real AnalyserNode peak (0..1). */
-const LevelMeter: React.FC<{ level: number; height: number }> = ({ level, height }) => (
+const LevelMeter: React.FC<{ level: number; height: number | string }> = ({ level, height }) => (
   <div className="relative w-2 shrink-0 rounded-sm bg-black/70 border border-white/10 overflow-hidden" style={{ height }} title="Live level meter (analyser peak)">
     <div className="absolute bottom-0 left-0 right-0 transition-[height] duration-75" style={{ height: `${Math.min(100, level * 100)}%`, background: level > 0.92 ? '#ef4444' : 'linear-gradient(to top,#d4af37,#f3d27a 70%,#fbbf24)' }} />
   </div>
@@ -162,7 +162,7 @@ const DB_SCALE: { label: string; pct: number }[] = [
   { label: '-12', pct: 25 }, { label: '-20', pct: 10 }, { label: '-∞', pct: 0 },
 ];
 /** dB numbers alongside a vertical fader, aligned to fader travel. */
-const DbScale: React.FC<{ height: number }> = ({ height }) => (
+const DbScale: React.FC<{ height: number | string }> = ({ height }) => (
   <div className="relative w-6 shrink-0" style={{ height }} aria-hidden="true">
     {DB_SCALE.map(m => (
       <span key={m.label} className="absolute right-0 -translate-y-1/2 flex items-center gap-0.5" style={{ top: `${100 - m.pct}%` }}>
@@ -2091,7 +2091,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   return (
     <div className="h-full flex flex-col text-[#f3ead2] font-sans select-none overflow-hidden text-left relative" style={{background:"radial-gradient(900px 500px at 15% -10%, rgba(212,175,55,.20), transparent 60%), radial-gradient(800px 500px at 90% 110%, rgba(212,175,55,.12), transparent 55%), linear-gradient(160deg,#101012,#070708 55%,#0c0b09)"}}>
       {toast && (
-        <div className="fixed top-5 right-6 z-50 bg-white/[0.045] backdrop-blur-xl border border-amber-400/50 text-amber-200 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-xs font-bold animate-in slide-in-from-top-3 backdrop-blur-md">
+        <div className="fixed top-5 right-4 sm:right-6 z-[70] max-w-[min(420px,92vw)] bg-white/[0.045] backdrop-blur-xl border border-amber-400/50 text-amber-200 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-xs font-bold animate-in slide-in-from-top-3 backdrop-blur-md">
           <span className="w-2.5 h-2.5 rounded-full bg-amber-300 animate-pulse"></span>
           <span>{toast}</span>
           <button onClick={() => setToast(null)} className="ml-2 text-zinc-400 hover:text-white text-sm">✕</button>
@@ -2214,13 +2214,13 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             <span className="text-[9px] font-black uppercase tracking-[0.3em] text-amber-200" style={{writingMode:'vertical-rl'}}>Browser · Loops</span>
           </button>
         )}
-        {leftOpen && (<div className="w-[27%] min-w-[300px] max-w-[520px] border-r border-white/10 bg-black/35 backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
+        {leftOpen && (<div className="w-[clamp(232px,23%,420px)] border-r border-white/10 bg-black/35 backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
           <div className="flex-1 overflow-y-auto p-3 space-y-4 custom-scrollbar">
             <div className="space-y-2">
               <div className="flex items-center justify-between"><button onClick={toggleBrowser} aria-expanded={true} title="Collapse Browser" className="flex items-center gap-1.5"><span className="text-amber-300 text-[10px]">▾</span><span className="text-[12px] font-bold text-zinc-100">Browser</span></button><span className="text-[8px] font-mono text-zinc-500">{library.length} items · Collapse</span></div>
               <input type="search" value={browserSearch} onChange={e=>setBrowserSearch(e.target.value)} placeholder="🔍 Search" className="w-full bg-black/40 backdrop-blur-md border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-zinc-200 outline-none focus:border-amber-400/50" />
-              <div className="grid grid-cols-[158px_1fr] gap-2">
-                <div className="space-y-0.5">
+              <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-2 gap-0.5">
                   {['All','Loops & One-Shots','Instruments','Effects','Plug-in Presets','Sound Library'].map(c=>(
                     <button key={c} onClick={()=>{setBrowserCat(c); if(c==='Instruments') addMidiTrack(); if(c==='Effects'||c==='Plug-in Presets'){setInspectorOpen(true); setInspectorTab('channel');}}} className={`w-full text-left px-2 py-1 rounded-md text-[10px] font-bold ${browserCat===c?'bg-amber-400/20 text-amber-100 border border-amber-400/30':'text-zinc-400 hover:bg-white/5 border border-transparent'}`}>{c}</button>
                   ))}
@@ -2299,14 +2299,14 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               <button onClick={onOpenVoice} className="w-full py-2 rounded-lg bg-white/[0.06] backdrop-blur-md hover:bg-white/10 border border-white/5 text-[10px] font-black uppercase tracking-wider text-amber-200 transition-colors">+ Voice</button>
             </div>
           </div>
-          <div className="h-9 border-t border-white/10 flex items-center justify-between px-3 shrink-0"><span className="text-[10px] text-zinc-400">Sorted by: <b className="text-zinc-200">Relevance</b><span className="block text-[9px] text-zinc-600">{library.length} items</span></span><button onClick={addMidiTrack} title="Add Inst track" className="w-6 h-6 rounded bg-white/10 hover:bg-amber-400/30 text-zinc-200">+</button></div>
+          <div className="min-h-9 py-1 border-t border-white/10 flex items-center justify-between gap-2 px-3 shrink-0"><span className="text-[10px] text-zinc-400">Sorted by: <b className="text-zinc-200">Relevance</b><span className="block text-[9px] text-zinc-600">{library.length} items</span></span><button onClick={addMidiTrack} title="Add Inst track" className="w-6 h-6 rounded bg-white/10 hover:bg-amber-400/30 text-zinc-200">+</button></div>
         </div>
 
         )}
 
         {/* CLIP SETTINGS — sidebar left of the timeline (double-click a clip to open) */}
         {clipPanelOpen && selectedLane && (
-          <div className="w-[240px] border-r border-white/5 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
+          <div className="w-[216px] xl:w-[240px] border-r border-white/5 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
             <div className="flex items-center justify-between px-3.5 py-3 border-b border-white/5 shrink-0">
               <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest flex items-center gap-1.5">
                 <SlidersHorizontal size={11} className="text-amber-300" /> Clip Settings
@@ -2412,7 +2412,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         )}
 
         {/* INSPECTOR — left-center, Region Defaults / Track, like the picture */}
-        {inspectorOpen && (<div className="w-[238px] border-r border-white/10 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
+        {inspectorOpen && (<div className="w-[206px] xl:w-[238px] border-r border-white/10 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
           <div className="m-3 mb-0 shrink-0"><span className="block text-center py-1.5 text-[10px] font-black uppercase tracking-wider rounded-md bg-white/10 text-amber-300">Channel</span></div>
 
           <div className="flex-1 overflow-y-auto p-3.5 space-y-4 custom-scrollbar">
@@ -2599,7 +2599,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   <div key={strip.label} className="rounded-md border border-white/10 bg-black/40 px-2 py-2 flex flex-col items-center gap-1">
                     <span className="text-[9px] font-bold text-zinc-300 truncate w-full text-center">{strip.label}</span>
                     <span className="text-[8px] text-zinc-500">Group</span><span className="text-[8px] font-bold text-amber-300">Read</span>
-                    <div className="h-[110px] flex items-center justify-center gap-0.5"><DbScale height={110} /><LevelMeter level={levels[strip.label === 'Stereo Out' ? 'master' : (selectedLane?.id || selectedMidiLaneId || '')] || 0} height={110} /><input type="range" min="0" max="100" value={strip.vol} onChange={e=>strip.set(parseInt(e.target.value))} className="w-[110px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${strip.label} fader — ${volToDb(strip.vol)}`} /></div>
+                    <div className="h-[110px] flex items-center justify-center gap-0.5 overflow-hidden"><DbScale height={110} /><LevelMeter level={levels[strip.label === 'Stereo Out' ? 'master' : (selectedLane?.id || selectedMidiLaneId || '')] || 0} height={110} /><span className="relative block w-[30px] h-[110px] shrink-0"><input type="range" min="0" max="100" value={strip.vol} onChange={e=>strip.set(parseInt(e.target.value))} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90 w-[110px] accent-[#d4af37] cursor-pointer" title={`${strip.label} fader — ${volToDb(strip.vol)}`} /></span></div>
                     <span className="text-[9px] font-mono text-amber-100">{volToDb(strip.vol)} <span className="text-zinc-500">· {strip.vol}%</span></span>
                   </div>))}
               </div>
@@ -2610,12 +2610,12 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* CENTER: TIMELINE */}
         <div className={`${mixerOpen ? 'h-[42%] shrink-0' : 'flex-1 min-h-0'} bg-black/25 backdrop-blur-xl flex flex-col min-w-0 overflow-hidden relative border-b border-white/10`}>
-          <div className="h-10 bg-white/[0.045] backdrop-blur-xl border-b border-white/5 flex items-center justify-between px-3.5 shrink-0 z-20">
-            <div className="flex items-center gap-2">
+          <div className="min-h-10 py-1 bg-white/[0.045] backdrop-blur-xl border-b border-white/5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 shrink-0 z-20">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="text-[10px] font-black text-amber-200 uppercase tracking-widest font-mono">Song Grid</span>{duration > 0 && <span className="text-[9px] font-mono text-zinc-500">{totalBars} bars · {bpm} BPM · {timeSignature}{snapOn ? " · snap: beat" : ""}</span>}
-              {loadedSong && <span className="text-[10px] font-bold text-zinc-300 truncate max-w-[300px]">{loadedSong.title} · {loadedSong.genre}</span>}
+              {loadedSong && <span className="text-[10px] font-bold text-zinc-300 truncate max-w-[150px] xl:max-w-[300px]">{loadedSong.title} · {loadedSong.genre}</span>}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 min-w-0">
               <span className="hidden lg:flex items-center gap-1 text-[9px] font-black uppercase text-zinc-500" title="Timeline horizontal zoom">
                 Zoom
                 <button onClick={() => setZoomPx(z => (z === 0 ? 24 : Math.max(4, Math.round(z / 1.5))))} className="px-1.5 py-0.5 rounded bg-white/10 text-zinc-200">−</button>
@@ -2673,7 +2673,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           <div className="flex flex-col min-h-full" style={{ width: zoomPx > 0 ? `${Math.max(900, 292 + gridDur * zoomPx)}px` : '100%' }}>
           {/* Ruler — click to seek; cycle band + playhead overlay */}
           <div className="h-9 bg-white/[0.03] backdrop-blur-xl border-b border-white/5 flex relative shrink-0 select-none">
-            <div className="w-[292px] h-full border-r border-white/5 bg-[#121110] shrink-0 flex items-center px-3 sticky left-0 z-30">
+            <div className="w-[214px] xl:w-[292px] h-full border-r border-white/5 bg-[#121110] shrink-0 flex items-center px-3 sticky left-0 z-30">
               <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest font-mono">Tracks · bars</span>
             </div>
             <div className="flex-1 h-full relative cursor-pointer" onClick={seekFromRuler}>
@@ -2696,7 +2696,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
 
           {/* Section strip — Suno-style structure overlaid on the timeline */}
           <div className="h-9 bg-white/[0.03] border-b border-white/5 flex relative shrink-0 select-none">
-            <div className="w-[292px] h-full border-r border-white/5 bg-[#121110] shrink-0 flex items-center px-3 sticky left-0 z-30">
+            <div className="w-[214px] xl:w-[292px] h-full border-r border-white/5 bg-[#121110] shrink-0 flex items-center px-3 sticky left-0 z-30">
               <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest font-mono">Sections</span>
             </div>
             <div className="flex-1 h-full relative flex">
@@ -2739,7 +2739,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   className={`h-[68px] border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
                   title="Double-click for Clip Settings · Right-click to rename"
                 >
-                  <div className={`w-[292px] h-full border-r border-white/5 flex shrink-0 select-none sticky left-0 z-30 ${isSelected ? 'bg-[#1c1a14]' : 'bg-[#121110]'}`}>
+                  <div className={`w-[214px] xl:w-[292px] h-full border-r border-white/5 flex shrink-0 select-none sticky left-0 z-30 ${isSelected ? 'bg-[#1c1a14]' : 'bg-[#121110]'}`}>
                     <div className="w-[18px] shrink-0 flex items-start justify-center pt-2 text-[10px] font-bold text-black" style={{ background: lane.color }}>{laneIdx + 1}</div>
                     <div className="flex-1 min-w-0 flex flex-col justify-center px-2.5 gap-1">
                     <div className="flex items-center justify-between gap-1">
@@ -2845,7 +2845,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   className={`h-[68px] border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
                   title="MIDI lane — double-click to open the piano roll"
                 >
-                  <div className={`w-[292px] h-full border-r border-white/5 flex shrink-0 select-none sticky left-0 z-30 ${isSelected ? 'bg-[#1c1a14]' : 'bg-[#121110]'}`}>
+                  <div className={`w-[214px] xl:w-[292px] h-full border-r border-white/5 flex shrink-0 select-none sticky left-0 z-30 ${isSelected ? 'bg-[#1c1a14]' : 'bg-[#121110]'}`}>
                     <div className="w-[18px] shrink-0 flex items-start justify-center pt-2 text-[10px] font-bold text-black" style={{ background: lane.color }}>{lanes.filter(l => !l.hidden).length + midiIdx + 1}</div>
                     <div className="flex-1 min-w-0 flex flex-col justify-center px-2.5 gap-1">
                     <div className="flex items-center justify-between gap-1">
@@ -3047,20 +3047,20 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       {/* MIXER — real faders/pan/mute/solo for every track + master */}
       {(
         <div className={`${mixerOpen ? 'flex-1 min-h-0' : 'shrink-0'} border-t border-white/10 bg-black/35 backdrop-blur-2xl px-3 py-2 z-40 flex flex-col overflow-hidden`}>
-          <button onClick={toggleMixer} aria-expanded={mixerOpen} title={mixerOpen?'Collapse mixer':'Expand mixer'} className="w-full flex items-center gap-2 mb-1.5 text-left">
+          <button onClick={toggleMixer} aria-expanded={mixerOpen} title={mixerOpen?'Collapse mixer':'Expand mixer'} className="w-full flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5 text-left">
             <span className="text-amber-300 text-[10px]">{mixerOpen?'▾':'▸'}</span>
-            <span className="text-[11px] font-bold text-zinc-200">Edit ▾&nbsp;&nbsp;Options ▾&nbsp;&nbsp;View ▾</span><span className="text-[10px] text-zinc-500 hidden xl:inline">Sends on Faders: Off</span><span className="hidden md:flex rounded bg-black/50 border border-white/10 p-0.5 text-[10px]"><span className="px-2 py-0.5 text-zinc-400">Single</span><span className="px-2 py-0.5 rounded bg-gradient-to-r from-amber-200 to-[#d4af37] text-black font-bold">Tracks</span><span className="px-2 py-0.5 text-zinc-400">All</span></span><span className="text-[9px] font-black uppercase tracking-[0.25em] text-amber-200">Mixer</span>
+            <span className="text-[11px] font-bold text-zinc-200 whitespace-nowrap">Edit ▾&nbsp;&nbsp;Options ▾&nbsp;&nbsp;View ▾</span><span className="text-[10px] text-zinc-500 hidden xl:inline">Sends on Faders: Off</span><span className="hidden md:flex rounded bg-black/50 border border-white/10 p-0.5 text-[10px]"><span className="px-2 py-0.5 text-zinc-400">Single</span><span className="px-2 py-0.5 rounded bg-gradient-to-r from-amber-200 to-[#d4af37] text-black font-bold">Tracks</span><span className="px-2 py-0.5 text-zinc-400">All</span></span><span className="text-[9px] font-black uppercase tracking-[0.25em] text-amber-200">Mixer</span>
             <span className="text-[9px] text-zinc-500">{mixerOpen?'Faders, pan, mute, solo & live analyser level meters are on the mix bus.':`${lanes.length+midiLanes.length} tracks + Stereo Out / Master — tap to expand`}</span>
             <span className="ml-auto text-[9px] font-black uppercase text-zinc-400">{mixerOpen?'Collapse':'Expand'}</span>
           </button>
           {mixerOpen && (<>
-          <div className="flex gap-1.5 overflow-x-auto custom-scrollbar pb-1 flex-1 min-h-0 items-stretch">
+          <div className="flex gap-1.5 overflow-x-auto overflow-y-auto custom-scrollbar pb-1 flex-1 min-h-0 items-stretch">
             <div className="w-[76px] shrink-0 flex flex-col justify-between py-2 text-right text-[9px] text-zinc-500"><span>Setting</span><span>EQ</span><span>MIDI FX</span><span>Input</span><span>Audio FX</span><span>Sends</span><span>Output</span><span>Group</span><span>Automation</span><span>Track Icon</span><span>Pan</span><span>dB</span><span className="flex-1" /><span>Mute / Solo</span><span>Name</span></div>
             {lanes.map(lane => (
               <div key={lane.id} onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }} className={`w-[104px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`}>
                 <span className="w-full h-4 rounded-sm bg-white/[0.07]" /><span className="w-full text-center text-[8px] font-bold rounded-sm bg-amber-400/25 text-amber-100 py-0.5">Audio In</span><span className="w-full h-4 rounded-sm bg-white/[0.05]" />
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
-                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><LevelMeter level={levels[lane.id] || 0} height={170} /><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></div>
+                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[84px] flex items-center justify-center gap-0.5"><DbScale height="clamp(84px,16vh,150px)" /><LevelMeter level={levels[lane.id] || 0} height="clamp(84px,16vh,150px)" /><span className="relative block w-[30px] shrink-0" style={{ height: 'clamp(84px,16vh,150px)' }}><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} style={{ width: 'clamp(84px,16vh,150px)' }} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></span></div>
                 <span className="text-[9px] font-mono text-amber-100">{volToDb(lane.volume)} <span className="text-zinc-500">· {lane.volume}%</span></span>
                 <input type="range" min="-100" max="100" value={lane.pan} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { pan: parseInt(e.target.value) })} className="w-full accent-[#d4af37] cursor-pointer h-1" title="Pan" />
                 <span className="text-[8px] font-mono text-zinc-500">{lane.pan > 0 ? `R${lane.pan}` : lane.pan < 0 ? `L${Math.abs(lane.pan)}` : 'C'}</span>
@@ -3074,7 +3074,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               <div key={lane.id} onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }} onDoubleClick={() => setEditingMidiLaneId(lane.id)} className={`w-[104px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedMidiLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`} title="Double-click to open piano roll">
                 <span className="w-full h-4 rounded-sm bg-white/[0.07]" /><span className="w-full text-center text-[8px] font-bold rounded-sm bg-amber-400/25 text-amber-100 py-0.5">SwCafe Inst</span><span className="w-full h-4 rounded-sm bg-white/[0.05]" />
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
-                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><LevelMeter level={levels[lane.id] || 0} height={170} /><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></div>
+                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[84px] flex items-center justify-center gap-0.5"><DbScale height="clamp(84px,16vh,150px)" /><LevelMeter level={levels[lane.id] || 0} height="clamp(84px,16vh,150px)" /><span className="relative block w-[30px] shrink-0" style={{ height: 'clamp(84px,16vh,150px)' }}><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} style={{ width: 'clamp(84px,16vh,150px)' }} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></span></div>
                 <span className="text-[9px] font-mono text-amber-100">{volToDb(lane.volume)} <span className="text-zinc-500">· {lane.volume}%</span></span>
                 <input type="range" min="-100" max="100" value={lane.pan} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { pan: parseInt(e.target.value) })} className="w-full accent-[#d4af37] cursor-pointer h-1" title="Pan" />
                 <span className="text-[8px] font-mono text-zinc-500">{lane.pan > 0 ? `R${lane.pan}` : lane.pan < 0 ? `L${Math.abs(lane.pan)}` : 'C'}</span>
@@ -3087,7 +3087,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             <div className="w-[104px] shrink-0 rounded-md border border-amber-400/40 bg-amber-400/[0.08] backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1">
               <span className="text-[8px] font-black uppercase tracking-wider text-amber-200">Master</span>
               <span className="text-[10px] font-bold text-amber-100">Stereo Out</span>
-              <div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><LevelMeter level={levels.master || 0} height={170} /><input type="range" min="0" max="100" value={masterVolume} onChange={e => setMasterVolume(parseInt(e.target.value))} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`Master fader — ${volToDb(masterVolume)}`} /></div>
+              <div className="flex-1 min-h-[84px] flex items-center justify-center gap-0.5"><DbScale height="clamp(84px,16vh,150px)" /><LevelMeter level={levels.master || 0} height="clamp(84px,16vh,150px)" /><span className="relative block w-[30px] shrink-0" style={{ height: 'clamp(84px,16vh,150px)' }}><input type="range" min="0" max="100" value={masterVolume} onChange={e => setMasterVolume(parseInt(e.target.value))} style={{ width: 'clamp(84px,16vh,150px)' }} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90 accent-[#d4af37] cursor-pointer" title={`Master fader — ${volToDb(masterVolume)}`} /></span></div>
               <span className="text-[9px] font-mono text-amber-100">{volToDb(masterVolume)} <span className="text-zinc-500">· {masterVolume}%</span></span>
               <span className="text-[8px] text-zinc-500 text-center leading-tight">Bounce Mix exports this bus</span>
             </div>
@@ -3101,7 +3101,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
 
       {/* LEARN / SEQUENCER / PROJECT drawer — overlays right, mirror layout untouched */}
       {panel && (
-        <div className="absolute top-6 right-0 bottom-0 w-[min(460px,94vw)] z-50 bg-[#0d0c0a]/95 backdrop-blur-2xl border-l border-amber-400/25 shadow-2xl flex flex-col">
+        <div className="absolute top-0 right-0 bottom-0 w-[min(440px,94vw)] z-50 bg-[#0d0c0a]/95 backdrop-blur-2xl border-l border-amber-400/25 shadow-2xl flex flex-col">
           <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10 shrink-0">
             <span className="text-[12px] font-black uppercase tracking-widest text-amber-200 flex-1">
               {panel === 'learn' ? '🎓 Beginner Guide' : panel === 'sequencer' ? '🥁 Step Sequencer' : '💾 Project'}

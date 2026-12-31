@@ -167,14 +167,14 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
   const volPct = isMuted ? 0 : volume * 100;
 
   return (
-    <footer className="fixed bottom-0 left-0 right-0 h-20 bg-[#0a0906]/95 backdrop-blur-md border-t border-amber-200/15 px-6 flex items-center justify-between z-50 shadow-2xl select-none text-zinc-200">
+    <footer className="relative shrink-0 h-20 bg-[#0a0906]/95 backdrop-blur-md border-t border-amber-200/15 px-3 md:px-6 flex items-center justify-between gap-3 z-40 shadow-2xl select-none text-zinc-200 overflow-visible">
       {hint && (
-        <div className="absolute -top-11 left-1/2 -translate-x-1/2 bg-[#1a1a1e] border border-white/10 text-zinc-200 text-xs font-medium px-4 py-2 rounded-full shadow-xl whitespace-nowrap">
+        <div className="absolute -top-11 left-1/2 -translate-x-1/2 max-w-[92vw] text-center bg-[#1a1a1e] border border-white/10 text-zinc-200 text-xs font-medium px-4 py-2 rounded-full shadow-xl">
           {hint}
         </div>
       )}
       {/* Left section: Track Info */}
-      <div className="flex items-center gap-4 w-1/3">
+      <div className="flex items-center gap-3 w-1/3 min-w-0">
         <div className="relative group cursor-pointer overflow-hidden rounded-xl">
           <img 
             src={track.cover} 
@@ -195,7 +195,7 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
         </div>
         <button 
           onClick={() => setIsLiked(!isLiked)} 
-          className="ml-3 text-lg hover:scale-110 active:scale-90 transition-transform"
+          className="ml-1 shrink-0 hidden sm:block text-lg hover:scale-110 active:scale-90 transition-transform"
           title={isLiked ? 'Unlike' : 'Like'}
         >
           {isLiked ? '💛' : '🤍'}
@@ -203,8 +203,8 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
       </div>
 
       {/* Middle section: Playback Controls */}
-      <div className="flex flex-col items-center gap-2 w-1/3">
-        <div className="flex items-center gap-6">
+      <div className="flex flex-col items-center gap-2 flex-1 min-w-[170px] max-w-xl">
+        <div className="flex items-center gap-3 sm:gap-6">
           <button className="text-zinc-500 hover:text-white text-sm transition-colors" title="Shuffle">🔀</button>
           <button className="text-lg text-zinc-400 hover:text-white transition-colors" title="Previous">⏮</button>
           <button 
@@ -236,10 +236,10 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
       </div>
 
       {/* Right section: Master Volume & Display Toggles */}
-      <div className="flex items-center justify-end gap-5 w-1/3">
+      <div className="flex items-center justify-end gap-3 xl:gap-5 w-1/3 min-w-0">
         <button 
           onClick={() => fileInputRef.current?.click()}
-          className="text-zinc-400 hover:text-white transition-colors"
+          className="hidden lg:block shrink-0 text-zinc-400 hover:text-white transition-colors"
           title="Upload audio file"
         >
           📁 Upload
@@ -251,9 +251,9 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
           className="hidden"
           onChange={handleFile}
         />
-        <button className="text-zinc-400 hover:text-white transition-colors" title="Show Lyrics">🎙️ Lyrics</button>
-        <button className="text-zinc-400 hover:text-white transition-colors" title="Remix and Variation">🎚️ Remix</button>
-        <div className="flex items-center gap-2 w-28">
+        <button className="hidden xl:block shrink-0 text-zinc-400 hover:text-white transition-colors" title="Show Lyrics">🎙️ Lyrics</button>
+        <button className="hidden xl:block shrink-0 text-zinc-400 hover:text-white transition-colors" title="Remix and Variation">🎚️ Remix</button>
+        <div className="hidden sm:flex items-center gap-2 w-20 xl:w-28 shrink-0">
           <button onClick={toggleMute} className="text-zinc-400 hover:text-white transition-colors" title={isMuted ? 'Unmute' : 'Mute'}>
             {isMuted ? '🔇' : '🔊'}
           </button>
