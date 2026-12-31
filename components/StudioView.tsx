@@ -10,6 +10,18 @@ import {
   PluginInstance, PluginType, PLUGIN_DEFS, PLUGIN_ORDER,
   createPluginInstance, createEffectChain, fxKey, matchPluginsFromPrompt,
 } from './studioEffects';
+import {
+  ChordEvent, Marker, ArrSection, KEY_NAMES, PROGRESSIONS, progressionChords, chordAtBar, parseChord,
+  PlayerStyle, PLAYER_STYLES, generateSessionParts, LOOP_PACK, PackItem,
+  flexChannels, splitStemsApprox, BounceFormat, BOUNCE_FORMATS, encodeWavFormat,
+} from './studioPro';
+import {
+  WamInsert, WamLibraryEntry, WamPreset, WAM_EXAMPLES, LoadedWam,
+  loadWamLibrary, saveWamLibrary, loadWamPresets, saveWamPresets, loadWamPlugin,
+} from './wamHost';
+import { CC0_SAMPLES, Cc0Sample } from './cc0Samples';
+import { analyzeHum, detectPitch, freqToMidi, HUM_INSTRUMENTS, HumInstrument } from './humToMidi';
+import { INSTRUMENT_LIBRARY, InstrumentVoice, instrumentLabel } from './instruments';
 
 /**
  * SwCafe Studio — hybrid workstation.
@@ -23,9 +35,12 @@ import {
  * Everything here is wired to real SwCafe capabilities: MusicGen generation
  * via the Netlify function, the localStorage song library, real audio
  * playback through the Web Audio graph, and real file uploads as lanes.
- * What is NOT real is labeled in the UI: stem separation has no engine
- * connected yet, and MusicGen is instrumental-only (lyrics shape the mood,
- * they are not sung).
+ * What is approximate is labeled in the UI: the stem splitter is
+ * mid/side + filter math (not a trained model), session players are
+ * rule-based generators following the chord track, Flex rendering is
+ * granular, WAM web plugins are live-only (not in the bounce) and
+ * native VST/AU cannot run in a browser. MusicGen is instrumental-only
+ * (lyrics shape the mood, they are not sung).
  */
 
 type FadeCurve = 'linear' | 'exp' | 'log';
@@ -71,6 +86,12 @@ interface Lane {
   activeTakeId?: string;
   /** Record-armed for mic recording. */
   armed?: boolean;
+  /** Flex preview: browser pitch-preserving stretch (preservesPitch). */
+  flex?: boolean;
+  /** Original URL before an applied Flex render, for revert. */
+  flexOriginalUrl?: string;
+  /** Third-party WAM web-plugin inserts (live only, not in bounce). */
+  wamPlugins?: WamInsert[];
 }
 
 interface Take {
@@ -98,6 +119,10 @@ interface MidiLane {
   automation?: AutomationPoint[];
   /** Record-armed: typing/controller notes are captured while transport plays. */
   armed?: boolean;
+  /** Third-party WAM web-plugin inserts (live only, not in bounce). */
+  wamPlugins?: WamInsert[];
+  /** Synthesized instrument voice for this track. */
+  instrument?: InstrumentVoice;
 }
 
 const defaultClipProps = (): Pick<Lane, 'pitch' | 'stretch' | 'loop' | 'reverse' | 'fadeIn' | 'fadeOut' | 'fadeCurve' | 'hidden' | 'effects'> => ({
@@ -333,7 +358,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const [typingOctave, setTypingOctave] = useState(0);
   const [heldKeys, setHeldKeys] = useState<string[]>([]);
   // --- Beginner guide / project / sequencer panels ---
-  const [panel, setPanel] = useState<'learn' | 'project' | 'sequencer' | null>(null);
+  const [panel, setPanel] = useState<'learn' | 'project' | 'sequencer' | 'players' | 'arrange' | 'plugins' | 'hum' | null>(null);
   const [guideDone, setGuideDone] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('swcafe-studio-guide-v1') || '{}'); } catch { return {}; } });
   const [guideTab, setGuideTab] = useState<'steps' | 'shortcuts' | 'glossary' | 'faq'>('steps');
   const [projectName, setProjectName] = useState('');
@@ -343,6 +368,39 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const [seqStep, setSeqStep] = useState(-1);
   const [seqVolume, setSeqVolume] = useState(85);
   const [seqSync, setSeqSync] = useState(true);
+  // --- Pro batch: chords/markers/sections, players, bounce, WAM, undo ---
+  const [chords, setChords] = useState<ChordEvent[]>([]);
+  const [markers, setMarkers] = useState<Marker[]>([]);
+  const [arrSections, setArrSections] = useState<ArrSection[]>([]);
+  const [playerStyle, setPlayerStyle] = useState<PlayerStyle>('Soul / R&B');
+  const [playerKey, setPlayerKey] = useState('C');
+  const [playerProg, setPlayerProg] = useState(PROGRESSIONS[0].name);
+  const [playerBars, setPlayerBars] = useState(4);
+  const [playerCx, setPlayerCx] = useState(50);
+  const [playerSeed, setPlayerSeed] = useState(7);
+  const [bounceFormat, setBounceFormat] = useState<BounceFormat>('wav16');
+  const [bounceRate, setBounceRate] = useState(44100);
+  const [bounceMono, setBounceMono] = useState(false);
+  const [flexBusyId, setFlexBusyId] = useState<string | null>(null);
+  const [splitBusy, setSplitBusy] = useState(false);
+  const [wamLibrary, setWamLibrary] = useState<WamLibraryEntry[]>(() => loadWamLibrary());
+  const [wamPresets, setWamPresets] = useState<WamPreset[]>(() => loadWamPresets());
+  const [wamName, setWamName] = useState('');
+  const [wamUrl, setWamUrl] = useState('');
+  const [wamBusy, setWamBusy] = useState<string | null>(null);
+  const [wamGuiFor, setWamGuiFor] = useState<string | null>(null);
+  const wamGuiRef = useRef<HTMLDivElement | null>(null);
+  const [humInstrument, setHumInstrument] = useState<HumInstrument>('grand-piano');
+  const [humQuantize, setHumQuantize] = useState('1/8');
+  const [humOctave, setHumOctave] = useState(0);
+  const [humRecording, setHumRecording] = useState(false);
+  const [humLiveNote, setHumLiveNote] = useState<string>('—');
+  const [humStatus, setHumStatus] = useState('');
+  const humRecRef = useRef<{ rec: MediaRecorder; stream: MediaStream; chunks: Blob[]; timer: ReturnType<typeof setInterval> } | null>(null);
+  const humChunksRef = useRef<Blob[]>([]);
+  const humFileRef = useRef<HTMLInputElement | null>(null);
+  const [undoCount, setUndoCount] = useState(0);
+  const [redoCount, setRedoCount] = useState(0);
   // --- Recording / metronome / zoom / meters ---
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [countInOn, setCountInOn] = useState(false);
@@ -404,6 +462,13 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const gridDurRef = useRef(0);
   const countTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const webMidiAccessRef = useRef<unknown>(null);
+  // WAM chains per lane: fx.output -> input -> [enabled WAM nodes] -> output -> analyser
+  const wamChainsRef = useRef<Map<string, { input: GainNode; output: GainNode; loaded: Map<string, LoadedWam> }>>(new Map());
+  const chordsRef = useRef<ChordEvent[]>([]); chordsRef.current = chords;
+  const undoStackRef = useRef<string[]>([]);
+  const redoStackRef = useRef<string[]>([]);
+  const lastSnapshotRef = useRef<string | null>(null);
+  const applyingHistoryRef = useRef(false);
 
   useEffect(() => { lanesRef.current = lanes; }, [lanes]);
   useEffect(() => { midiLanesRef.current = midiLanes; }, [midiLanes]);
@@ -420,6 +485,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     const master = masterGainRef.current;
     if (!ctx || !master) return;
     const rebuild = (
+      laneId: string,
       pan: StereoPannerNode,
       current: FxChain | undefined,
       effects: PluginInstance[],
@@ -435,16 +501,18 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       }
       const built = createEffectChain(ctx, effects);
       pan.connect(built.input);
-      built.output.connect(analyser || master);
+      // WAM inserts sit between the built-in chain and the analyser.
+      const wam = wamChainsRef.current.get(laneId);
+      built.output.connect(wam ? wam.input : (analyser || master));
       setFx({ ...built, key });
     };
     lanesRef.current.forEach(lane => {
       const nodes = nodesRef.current.get(lane.id);
-      if (nodes) rebuild(nodes.pan, nodes.fx, lane.effects, fx => { nodes.fx = fx; }, nodes.analyser);
+      if (nodes) rebuild(lane.id, nodes.pan, nodes.fx, lane.effects, fx => { nodes.fx = fx; }, nodes.analyser);
     });
     midiLanesRef.current.forEach(lane => {
       const nodes = midiNodesRef.current.get(lane.id);
-      if (nodes) rebuild(nodes.pan, nodes.fx, lane.effects, fx => { nodes.fx = fx; }, nodes.analyser);
+      if (nodes) rebuild(lane.id, nodes.pan, nodes.fx, lane.effects, fx => { nodes.fx = fx; }, nodes.analyser);
     });
   }, [lanes, midiLanes]);
   // Keep the pitch text field in sync with the selected clip.
@@ -501,17 +569,24 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     return ctx;
   };
 
-  /** Playback-rate multiplier for a lane: global speed × stretch × pitch. */
+  /** Playback-rate multiplier: global speed × stretch × pitch. In Flex
+   *  preview the browser preserves pitch, so pitch is baked by Apply
+   *  Flex instead of riding the rate. */
   const effectiveRate = (lane: Lane, speedVal: number = speedRef.current): number =>
-    Math.max(0.25, Math.min(4, speedVal * lane.stretch * pitchRate(lane.pitch)));
+    Math.max(0.25, Math.min(4, speedVal * lane.stretch * (lane.flex ? 1 : pitchRate(lane.pitch))));
 
   const applyLaneRate = (lane: Lane) => {
     const nodes = nodesRef.current.get(lane.id);
-    if (nodes) nodes.el.playbackRate = effectiveRate(lane);
+    if (!nodes) return;
+    const el = nodes.el as HTMLAudioElement & { preservesPitch?: boolean; mozPreservesPitch?: boolean; webkitPreservesPitch?: boolean };
+    el.preservesPitch = !!lane.flex;
+    el.mozPreservesPitch = !!lane.flex;
+    el.webkitPreservesPitch = !!lane.flex;
+    nodes.el.playbackRate = effectiveRate(lane);
   };
 
   // --- Clip geometry: timeline offset + source trim (real editing) ---
-  const rateFactor = (lane: Lane): number => Math.max(0.1, lane.stretch * pitchRate(lane.pitch));
+  const rateFactor = (lane: Lane): number => Math.max(0.1, lane.stretch * (lane.flex ? 1 : pitchRate(lane.pitch)));
   const clipStartOf = (lane: Lane): number => lane.clipStart || 0;
   const trimStartOf = (lane: Lane): number => lane.trimStart || 0;
   const trimEndOf = (lane: Lane): number => lane.trimEnd ?? (laneDurations[lane.id] || duration || 0);
@@ -570,6 +645,11 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       }
     });
     midiNodesRef.current.clear();
+    wamChainsRef.current.forEach(chain => {
+      chain.loaded.forEach(l => l.destroy());
+      try { chain.input.disconnect(); chain.output.disconnect(); } catch { /* noop */ }
+    });
+    wamChainsRef.current.clear();
     if (ctxRef.current) {
       ctxRef.current.close().catch(() => undefined);
       ctxRef.current = null;
@@ -607,6 +687,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     const el = new Audio();
     el.preload = 'auto';
     el.src = lane.audioUrl;
+    const elFlex = el as HTMLAudioElement & { preservesPitch?: boolean };
+    elFlex.preservesPitch = !!lane.flex;
     el.playbackRate = effectiveRate(lane);
     const src = ctx.createMediaElementSource(el);
     const gain = ctx.createGain();
@@ -615,7 +697,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     const built = createEffectChain(ctx, lane.effects);
     const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
     src.connect(gain); gain.connect(pan);
-    pan.connect(built.input); built.output.connect(analyser); analyser.connect(masterGainRef.current);
+    pan.connect(built.input);
+    const wam = ensureWamChain(lane.id, analyser);
+    built.output.connect(wam ? wam.input : analyser);
+    analyser.connect(masterGainRef.current);
     const nodes: LaneNodes = { el, src, gain, pan, analyser, fx: { ...built, key: fxKey(lane.effects) } };
     nodesRef.current.set(lane.id, nodes);
     el.addEventListener('ended', () => {
@@ -679,7 +764,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     const built = createEffectChain(ctx, lane.effects);
     const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
     gain.connect(pan);
-    pan.connect(built.input); built.output.connect(analyser); analyser.connect(masterGainRef.current);
+    pan.connect(built.input);
+    const wam = ensureWamChain(lane.id, analyser);
+    built.output.connect(wam ? wam.input : analyser);
+    analyser.connect(masterGainRef.current);
     const nodes = { gain, pan, analyser, fx: { ...built, key: fxKey(lane.effects) } };
     midiNodesRef.current.set(lane.id, nodes);
     return nodes;
@@ -703,6 +791,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           const stop = playSynthNote(ctx, nodes.gain, {
             midi: note.pitch, velocity: note.velocity,
             when: ctx.currentTime, duration: Math.max(0.05, note.end - now),
+            instrument: lane.instrument || 'grand-piano',
           });
           midiVoicesRef.current.set(note.id, stop);
         }
@@ -1058,7 +1147,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     window.setTimeout(() => {
       applyMix();
       const lane = lanesRef.current.find(l => l.id === id);
-      if (lane && (patch.pitch !== undefined || patch.stretch !== undefined)) applyLaneRate(lane);
+      if (lane && (patch.pitch !== undefined || patch.stretch !== undefined || patch.flex !== undefined)) applyLaneRate(lane);
     }, 0);
   };
 
@@ -1347,11 +1436,15 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     showToast(`Exported ${lane.name}.mid (${lane.notes.length} notes).`);
   };
 
-  const previewMidiNote = (midi: number) => {
+  const previewMidiNote = (midi: number, instrument?: InstrumentVoice) => {
     const ctx = ensureGraph();
     if (!ctx || !masterGainRef.current) return;
     if (ctx.state === 'suspended') void ctx.resume();
-    playSynthNote(ctx, masterGainRef.current, { midi, velocity: 90, duration: 0.6 });
+    const lane = midiLanesRef.current.find(l => l.id === selectedMidiLaneId);
+    playSynthNote(ctx, masterGainRef.current, { midi, velocity: 90, duration: 0.7, instrument: instrument || lane?.instrument || 'grand-piano' });
+  };
+  const previewInstrument = (instrument: InstrumentVoice) => {
+    [60, 64, 67, 72].forEach((midi, i) => window.setTimeout(() => previewMidiNote(midi, instrument), i * 170));
   };
 
   // --- Musical typing ---
@@ -1569,7 +1662,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     }
   };
   /** Render the pattern (4 bars) to a WAV lane that loops with the mix. */
-  const addPatternAsTrack = async () => {
+  const addPatternAsTrack = async (patternOverride?: DrumPattern, nameOverride?: string) => {
+    const patternToRender = patternOverride || pattern;
     try {
       const stepDur = 60 / bpm / 4;
       const bars = 4;
@@ -1580,8 +1674,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         for (let step = 0; step < 16; step++) {
           const swing = step % 2 === 1 ? ((qSwing - 50) / 100) * stepDur : 0;
           const when = (bar * 16 + step) * stepDur + swing;
-          (Object.keys(pattern) as DrumKind[]).forEach(kind => {
-            if (pattern[kind][step]) playDrum(off, gain, kind, when, step % 4 === 0 ? 1 : 0.85);
+          (Object.keys(patternToRender) as DrumKind[]).forEach(kind => {
+            if (patternToRender[kind][step]) playDrum(off, gain, kind, when, step % 4 === 0 ? 1 : 0.85);
           });
         }
       }
@@ -1589,7 +1683,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       const blob = encodeWav(rendered.getChannelData(0), rendered.getChannelData(1), 44100);
       const url = URL.createObjectURL(blob);
       const lane: Lane = {
-        id: `drums-${Date.now()}`, name: `Drums ${bpm} BPM`, color: '#e8c766', kind: 'upload',
+        id: `drums-${Date.now()}`, name: nameOverride || `Drums ${bpm} BPM`, color: '#e8c766', kind: 'upload',
         audioUrl: url, volume: 85, pan: 0, muted: false, solo: false,
         ...defaultClipProps(), loop: true,
       };
@@ -1602,11 +1696,467 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     }
   };
 
+
+  /* ============ Pro batch: WAM plugins, undo, players, pack, flex, split ============ */
+
+  /** WAM insert chain for a lane (created on demand, output -> analyser). */
+  const ensureWamChain = (laneId: string, analyser: AnalyserNode) => {
+    const ctx = ctxRef.current;
+    if (!ctx) return null;
+    let chain = wamChainsRef.current.get(laneId);
+    if (!chain) {
+      const input = ctx.createGain();
+      const output = ctx.createGain();
+      input.connect(output);
+      output.connect(analyser);
+      chain = { input, output, loaded: new Map() };
+      wamChainsRef.current.set(laneId, chain);
+    }
+    return chain;
+  };
+
+  /** Rewire a lane's WAM chain to match its insert list (load async). */
+  const syncWamChain = async (laneId: string, inserts: WamInsert[]) => {
+    const ctx = ensureGraph();
+    if (!ctx) return;
+    // Make sure the lane has live nodes so the chain has somewhere to sit.
+    const audioLane = lanesRef.current.find(l => l.id === laneId);
+    const midiLane = midiLanesRef.current.find(l => l.id === laneId);
+    if (audioLane) ensureLaneNode(audioLane, lanesRef.current[0]?.id === laneId);
+    if (midiLane) ensureMidiNodes(midiLane);
+    const analyser = nodesRef.current.get(laneId)?.analyser || midiNodesRef.current.get(laneId)?.analyser;
+    if (!analyser) return;
+    const chain = ensureWamChain(laneId, analyser);
+    if (!chain) return;
+    // Load any enabled inserts not yet loaded.
+    for (const ins of inserts) {
+      if (ins.enabled && !chain.loaded.has(ins.id)) {
+        setWamBusy(ins.id);
+        try {
+          const loaded = await loadWamPlugin(ctx, ins.url);
+          if (ins.state != null) await loaded.setState(ins.state);
+          chain.loaded.set(ins.id, loaded);
+          showToast(`WAM plugin live on track: ${ins.name}`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'WAM plugin failed to load.');
+          // Mark disabled so we do not retry in a loop.
+          const off = inserts.map(x => (x.id === ins.id ? { ...x, enabled: false } : x));
+          if (audioLane) updateLane(laneId, { wamPlugins: off });
+          else if (midiLane) updateMidiLane(laneId, { wamPlugins: off });
+        } finally { setWamBusy(null); }
+      }
+    }
+    // Drop removed inserts.
+    chain.loaded.forEach((loaded, id) => {
+      if (!inserts.some(x => x.id === id)) { loaded.destroy(); chain.loaded.delete(id); }
+    });
+    // Series-wire enabled, loaded inserts between input and output.
+    try { chain.input.disconnect(); } catch { /* noop */ }
+    chain.loaded.forEach(loaded => { try { loaded.node.disconnect(); } catch { /* noop */ } });
+    let prev: AudioNode = chain.input;
+    inserts.forEach(ins => {
+      const loaded = chain.loaded.get(ins.id);
+      if (ins.enabled && loaded) { prev.connect(loaded.node); prev = loaded.node; }
+    });
+    prev.connect(chain.output);
+  };
+
+  const targetWamInserts = (): { laneId: string; kind: 'audio' | 'midi'; inserts: WamInsert[] } | null => {
+    if (selectedLaneId) {
+      const l = lanesRef.current.find(x => x.id === selectedLaneId);
+      if (l) return { laneId: l.id, kind: 'audio', inserts: l.wamPlugins || [] };
+    }
+    if (selectedMidiLaneId) {
+      const l = midiLanesRef.current.find(x => x.id === selectedMidiLaneId);
+      if (l) return { laneId: l.id, kind: 'midi', inserts: l.wamPlugins || [] };
+    }
+    return null;
+  };
+  const setTargetWamInserts = (inserts: WamInsert[]) => {
+    const t = targetWamInserts();
+    if (!t) { showToast('Select a track first, then add the plugin to it.'); return; }
+    if (t.kind === 'audio') updateLane(t.laneId, { wamPlugins: inserts });
+    else updateMidiLane(t.laneId, { wamPlugins: inserts });
+    void syncWamChain(t.laneId, inserts);
+  };
+  const addWamToTrack = (name: string, url: string) => {
+    const t = targetWamInserts();
+    if (!t) { showToast('Select a track first, then add the plugin to it.'); return; }
+    const ins: WamInsert = { id: `wam-${Date.now()}`, name: name || 'WAM Plugin', url: url.trim(), enabled: true };
+    setTargetWamInserts([...t.inserts, ins]);
+    showToast(`Loading WAM plugin "${ins.name}" onto the selected track…`);
+  };
+  const saveWamPresetFor = async (ins: WamInsert) => {
+    const t = targetWamInserts();
+    const loaded = t ? wamChainsRef.current.get(t.laneId)?.loaded.get(ins.id) : undefined;
+    let state: unknown = ins.state ?? null;
+    try { if (loaded) state = await loaded.getState(); } catch { /* keep old */ }
+    const preset: WamPreset = { id: `preset-${Date.now()}`, name: `${ins.name} — ${new Date().toLocaleTimeString()}`, url: ins.url, state, savedAt: Date.now() };
+    const next = [preset, ...wamPresets].slice(0, 60);
+    setWamPresets(next); saveWamPresets(next);
+    // Also store state on the insert so project save keeps the sound.
+    if (t) setTargetWamInserts(t.inserts.map(x => (x.id === ins.id ? { ...x, state } : x)));
+    showToast(`Preset saved for ${ins.name}.`);
+  };
+  const applyWamPreset = async (preset: WamPreset) => {
+    const t = targetWamInserts();
+    if (!t) { showToast('Select a track first.'); return; }
+    const existing = t.inserts.find(x => x.url === preset.url);
+    if (existing) {
+      const loaded = wamChainsRef.current.get(t.laneId)?.loaded.get(existing.id);
+      try { if (loaded) await loaded.setState(preset.state); } catch { /* noop */ }
+      setTargetWamInserts(t.inserts.map(x => (x.id === existing.id ? { ...x, state: preset.state, enabled: true } : x)));
+      showToast(`Preset applied: ${preset.name}`);
+    } else {
+      const ins: WamInsert = { id: `wam-${Date.now()}`, name: preset.name, url: preset.url, enabled: true, state: preset.state };
+      setTargetWamInserts([...t.inserts, ins]);
+    }
+  };
+  const openWamGui = async (ins: WamInsert) => {
+    const t = targetWamInserts();
+    const loaded = t ? wamChainsRef.current.get(t.laneId)?.loaded.get(ins.id) : undefined;
+    if (!loaded) { showToast('Plugin is not loaded yet — enable it first.'); return; }
+    if (!loaded.createGui) { showToast(`${ins.name} does not expose a GUI element — use its presets/state instead.`); return; }
+    try {
+      const el = await loaded.createGui();
+      setWamGuiFor(ins.id);
+      window.setTimeout(() => {
+        if (wamGuiRef.current) { wamGuiRef.current.innerHTML = ''; wamGuiRef.current.appendChild(el); }
+      }, 30);
+    } catch {
+      showToast('That plugin GUI would not open in this browser.');
+    }
+  };
+
+  /* --- Undo / redo: debounced snapshots of the editable session --- */
+  const historySnapshot = (): string => JSON.stringify({
+    lanes: lanesRef.current, midiLanes: midiLanesRef.current,
+    bpm: bpmRef.current, pattern: patternRef.current,
+    chords: chordsRef.current, markers, arrSections, masterVolume,
+  });
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const snap = historySnapshot();
+      if (applyingHistoryRef.current) { lastSnapshotRef.current = snap; return; }
+      if (lastSnapshotRef.current === null) { lastSnapshotRef.current = snap; return; }
+      if (snap !== lastSnapshotRef.current) {
+        undoStackRef.current.push(lastSnapshotRef.current);
+        if (undoStackRef.current.length > 60) undoStackRef.current.shift();
+        redoStackRef.current = [];
+        lastSnapshotRef.current = snap;
+        setUndoCount(undoStackRef.current.length);
+        setRedoCount(0);
+      }
+    }, 700);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lanes, midiLanes, bpm, pattern, chords, markers, arrSections, masterVolume]);
+  const applyHistory = (snap: string) => {
+    try {
+      const data = JSON.parse(snap) as {
+        lanes: Lane[]; midiLanes: MidiLane[]; bpm: number; pattern: DrumPattern;
+        chords: ChordEvent[]; markers: Marker[]; arrSections: ArrSection[]; masterVolume: number;
+      };
+      applyingHistoryRef.current = true;
+      pauseAll();
+      teardownGraph();
+      setLanes(data.lanes || []);
+      setMidiLanes(data.midiLanes || []);
+      setBpm(data.bpm || 120);
+      if (data.pattern) setPattern({ ...emptyPattern(), ...data.pattern });
+      setChords(data.chords || []);
+      setMarkers(data.markers || []);
+      setArrSections(data.arrSections || []);
+      setMasterVolume(data.masterVolume ?? 80);
+      setSelectedLaneId((data.lanes || [])[0]?.id || null);
+      setSelectedMidiLaneId(null);
+      window.setTimeout(() => { applyingHistoryRef.current = false; lastSnapshotRef.current = historySnapshot(); }, 900);
+    } catch { applyingHistoryRef.current = false; }
+  };
+  const undo = () => {
+    const prev = undoStackRef.current.pop();
+    if (!prev) { showToast('Nothing to undo.'); return; }
+    redoStackRef.current.push(historySnapshot());
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(redoStackRef.current.length);
+    applyHistory(prev);
+    showToast('Undo.');
+  };
+  const redo = () => {
+    const next = redoStackRef.current.pop();
+    if (!next) { showToast('Nothing to redo.'); return; }
+    undoStackRef.current.push(historySnapshot());
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(redoStackRef.current.length);
+    applyHistory(next);
+    showToast('Redo.');
+  };
+
+  /* --- Session players: generate parts following the chord track --- */
+  const playerChords = (): ChordEvent[] =>
+    chords.length > 0 ? chords : progressionChords(playerKey, playerProg, playerBars);
+  const addSessionLane = (name: string, notes: MidiNote[], instrument: InstrumentVoice = 'grand-piano') => {
+    const lane: MidiLane = {
+      id: `midi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name,
+      color: LANE_COLORS[(lanes.length + midiLanes.length) % LANE_COLORS.length],
+      notes, volume: 85, pan: 0, muted: false, solo: false, hidden: false, effects: [], instrument,
+    };
+    setMidiLanes(prev => [...prev, lane]);
+    setSelectedMidiLaneId(lane.id); setSelectedLaneId(null);
+    return lane;
+  };
+  const generatePlayers = (which: 'bass' | 'keys' | 'drums' | 'all') => {
+    const parts = generateSessionParts({
+      style: playerStyle, chords: playerChords(), bpm, bars: playerBars,
+      beatsPerBar, complexity: playerCx, seed: playerSeed,
+    });
+    if (which === 'bass' || which === 'all') addSessionLane(`Session Bass (${playerStyle})`, parts.bass, 'electric-bass');
+    if (which === 'keys' || which === 'all') addSessionLane(`Session Keys (${playerStyle})`, parts.keys, playerStyle === 'Gospel' ? 'hammond-organ' : 'electric-piano');
+    if (which === 'drums' || which === 'all') {
+      setPattern(parts.pattern);
+      void addPatternAsTrack(parts.pattern, `Session Drums (${playerStyle})`);
+    }
+    showToast(`Session ${which === 'all' ? 'band' : which} generated — ${playerBars} bars following ${chords.length > 0 ? 'your chord track' : `${playerProg} in ${playerKey}`}. Edit any note in the piano roll.`);
+  };
+
+  /* --- Loop / one-shot pack (synthesized, preview + add as track) --- */
+  const previewPackItem = (item: PackItem) => {
+    const ctx = ensureGraph();
+    if (!ctx || !masterGainRef.current) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+    item.render(ctx, masterGainRef.current, bpm, ctx.currentTime + 0.03);
+  };
+  const addPackItemAsTrack = async (item: PackItem) => {
+    try {
+      const barDurLocal = (60 / bpm) * beatsPerBar;
+      const dur = item.kind === 'loop' ? barDurLocal * item.bars : 2;
+      const off = new OfflineAudioContext(2, Math.ceil((dur + 0.3) * 44100), 44100);
+      const gain = off.createGain(); gain.gain.value = 0.9; gain.connect(off.destination);
+      item.render(off, gain, bpm, 0);
+      const rendered = await off.startRendering();
+      const blob = encodeWav(rendered.getChannelData(0), rendered.getChannelData(1), 44100);
+      const url = URL.createObjectURL(blob);
+      const lane: Lane = {
+        id: `pack-${Date.now()}`, name: item.name, color: '#c9a227', kind: 'upload',
+        audioUrl: url, volume: 85, pan: 0, muted: false, solo: false,
+        ...defaultClipProps(), loop: item.kind === 'loop',
+        trimEnd: item.kind === 'loop' ? dur : undefined,
+      };
+      setLanes(prev => [...prev, lane]);
+      setSelectedLaneId(lane.id); setSelectedMidiLaneId(null);
+      void computePeaks(lane.id, url);
+      showToast(`${item.name} added as ${item.kind === 'loop' ? 'a looping track at your BPM' : 'a one-shot track'}.`);
+    } catch {
+      showToast('Could not render that pack item in this browser.');
+    }
+  };
+
+  /* --- CC0 sample pack (real files in public/samples/cc0) --- */
+  const cc0BufferCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const previewCc0 = async (sample: Cc0Sample) => {
+    const ctx = ensureGraph();
+    if (!ctx || !masterGainRef.current) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+    try {
+      let buffer = cc0BufferCacheRef.current.get(sample.id);
+      if (!buffer) {
+        const res = await fetch(sample.url);
+        buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+        cc0BufferCacheRef.current.set(sample.id, buffer);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      // Loops preview tempo-matched to the Studio BPM (pitch will shift
+      // in preview; the added track uses Flex to hold pitch).
+      if (sample.kind === 'loop' && sample.bpm) src.playbackRate.value = bpm / sample.bpm;
+      src.connect(masterGainRef.current);
+      src.start();
+    } catch {
+      showToast(`Could not preview ${sample.name} — sample file not reachable yet (deploy pending?).`);
+    }
+  };
+  const addCc0AsTrack = (sample: Cc0Sample) => {
+    const stretch = sample.kind === 'loop' && sample.bpm ? Math.max(0.5, Math.min(2, bpm / sample.bpm)) : 1;
+    const lane: Lane = {
+      id: `cc0-${sample.id}-${Date.now()}`, name: sample.name, color: '#e8c766', kind: 'upload',
+      audioUrl: sample.url, volume: 85, pan: 0, muted: false, solo: false,
+      ...defaultClipProps(), loop: sample.kind === 'loop', stretch, flex: sample.kind === 'loop',
+    };
+    setLanes(prev => [...prev, lane]);
+    setSelectedLaneId(lane.id); setSelectedMidiLaneId(null);
+    void computePeaks(lane.id, sample.url);
+    showToast(sample.kind === 'loop'
+      ? `${sample.name} added as a looping track — Flex tempo-matched from ${sample.bpm} to ${bpm} BPM (CC0, yours to use commercially).`
+      : `${sample.name} added as a one-shot track (CC0, yours to use commercially).`);
+  };
+
+  /* --- Flex apply / revert (granular render, session WAV) --- */
+  const applyFlex = async (lane: Lane) => {
+    if (flexBusyId) return;
+    setFlexBusyId(lane.id);
+    try {
+      const res = await fetch(lane.audioUrl);
+      const arr = await res.arrayBuffer();
+      const decodeCtx = new OfflineAudioContext(2, 1, 44100);
+      const decoded = await decodeCtx.decodeAudioData(arr);
+      if (decoded.duration > 600) { showToast('Flex render is capped at 10 minutes per clip in the browser.'); return; }
+      const channels = [decoded.getChannelData(0), decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : decoded.getChannelData(0)];
+      // stretch slider = rate; duration factor is its inverse.
+      const [left, right] = flexChannels(channels, 1 / Math.max(0.25, lane.stretch), lane.pitch);
+      const blob = encodeWav(left, right, decoded.sampleRate);
+      const url = URL.createObjectURL(blob);
+      const nodes = nodesRef.current.get(lane.id);
+      if (nodes) { nodes.el.src = url; nodes.el.load(); }
+      updateLane(lane.id, {
+        audioUrl: url, flexOriginalUrl: lane.flexOriginalUrl || lane.audioUrl,
+        pitch: 0, stretch: 1, trimStart: 0, trimEnd: undefined,
+      });
+      setPitchText('0.00');
+      void computePeaks(lane.id, url);
+      showToast(`Flex applied to ${lane.name} — pitch/time baked into a session WAV. Revert is in Clip Settings.`);
+    } catch {
+      showToast('Flex render failed — the clip audio could not be decoded here.');
+    } finally { setFlexBusyId(null); }
+  };
+  const revertFlex = (lane: Lane) => {
+    if (!lane.flexOriginalUrl) return;
+    const nodes = nodesRef.current.get(lane.id);
+    if (nodes) { nodes.el.src = lane.flexOriginalUrl; nodes.el.load(); }
+    updateLane(lane.id, { audioUrl: lane.flexOriginalUrl, flexOriginalUrl: undefined });
+    void computePeaks(lane.id, lane.flexOriginalUrl);
+    showToast('Flex reverted to the original clip.');
+  };
+
+  /* --- Stem splitter (spectral approximation, labeled) --- */
+  const splitSelectedStems = async () => {
+    const lane = lanesRef.current.find(l => l.id === selectedLaneId) || lanesRef.current[0];
+    if (!lane) { showToast('Load or select a song lane first, then split it.'); return; }
+    if (splitBusy) return;
+    setSplitBusy(true);
+    try {
+      const res = await fetch(lane.audioUrl);
+      const arr = await res.arrayBuffer();
+      const decodeCtx = new OfflineAudioContext(2, 1, 44100);
+      const decoded = await decodeCtx.decodeAudioData(arr);
+      const stems = await splitStemsApprox(decoded);
+      const newLanes: Lane[] = stems.map((stem, i) => {
+        const blob = encodeWav(stem.left, stem.right, decoded.sampleRate);
+        const url = URL.createObjectURL(blob);
+        return {
+          id: `split-${Date.now()}-${i}`, name: `${lane.name} — ${stem.name}`,
+          color: LANE_COLORS[i % LANE_COLORS.length], kind: 'upload' as const,
+          audioUrl: url, volume: 80, pan: 0, muted: false, solo: false,
+          ...defaultClipProps(),
+        };
+      });
+      setLanes(prev => [...prev, ...newLanes]);
+      newLanes.forEach(l => void computePeaks(l.id, l.audioUrl));
+      showToast('Split into 4 approximate stems (center/bass/bright/sides). Bleed is expected — this is filter math, not a trained model. Mute the original to hear them.');
+    } catch {
+      showToast('Stem split failed — the audio could not be decoded here.');
+    } finally { setSplitBusy(false); }
+  };
+
+  /* --- Hum to Instrument: mic -> pitch track -> MIDI lane --- */
+  const finishHum = async (blob: Blob) => {
+    try {
+      setHumStatus('Analyzing your hum (autocorrelation pitch tracking)…');
+      const decodeCtx = new OfflineAudioContext(1, 1, 44100);
+      const decoded = await decodeCtx.decodeAudioData(await blob.arrayBuffer());
+      const qBeats = humQuantize === 'Off' ? 0 : humQuantize === '1/4' ? 1 : humQuantize === '1/8' ? 0.5 : 0.25;
+      const { notes } = analyzeHum(decoded.getChannelData(0), decoded.sampleRate, {
+        quantizeBeats: qBeats, bpm, octaveShift: humOctave,
+      });
+      if (notes.length === 0) {
+        setHumStatus('No clear notes found — hum louder, one note at a time, closer to the mic.');
+        showToast('Hum analysis found no clear notes. Try again, one steady note at a time.');
+        return;
+      }
+      const lane = addSessionLane(`Hum — ${instrumentLabel(humInstrument).replace(/^\S+\s/, '')}`, notes, humInstrument);
+      setEditingMidiLaneId(lane.id);
+      setHumStatus(`Created ${notes.length} notes on "${lane.name}"${qBeats ? `, quantized ${humQuantize}` : ''}. Edit them in the piano roll, or press play.`);
+      showToast(`Hum turned into ${notes.length} MIDI notes (${instrumentLabel(humInstrument)}). Piano roll is open for edits.`);
+    } catch {
+      setHumStatus('Could not analyze that recording in this browser.');
+    }
+  };
+  const toggleHumRecording = async () => {
+    if (humRecRef.current) {
+      const { rec, stream, timer } = humRecRef.current;
+      clearInterval(timer);
+      humRecRef.current = null;
+      setHumRecording(false);
+      setHumLiveNote('—');
+      rec.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+        void finishHum(new Blob(humChunksRef.current, { type: rec.mimeType || 'audio/webm' }));
+      };
+      rec.stop();
+      return;
+    }
+    try {
+      const ctx = ensureGraph();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } });
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+      const rec = new MediaRecorder(stream);
+      humChunksRef.current = [];
+      rec.ondataavailable = e => { if (e.data.size > 0) humChunksRef.current.push(e.data); };
+      const buf = new Float32Array(2048);
+      const timer = setInterval(() => {
+        analyser.getFloatTimeDomainData(buf);
+        const { freq } = detectPitch(buf, ctx.sampleRate);
+        setHumLiveNote(freq > 0 ? midiName(Math.round(freqToMidi(freq))) : '—');
+      }, 90);
+      humRecRef.current = { rec, stream, chunks: humChunksRef.current, timer };
+      rec.start();
+      setHumRecording(true);
+      setHumStatus('Recording… hum one note at a time. Headphones help if the track is playing.');
+      window.setTimeout(() => { if (humRecRef.current) void toggleHumRecording(); }, 60000);
+    } catch {
+      setHumStatus('Mic access was blocked — allow microphone permission and try again.');
+      showToast('Microphone blocked. Allow mic access to hum into Studio.');
+    }
+  };
+  const humFromFile = async (file: File) => { await finishHum(file); };
+
+  /* --- Chord track / markers / arrangement helpers --- */
+  const currentBar = Math.floor(currentTime / ((60 / bpm) * beatsPerBar));
+  const addChordAtPlayhead = (name = 'Cmaj7') => {
+    setChords(prev => {
+      const rest = prev.filter(c => c.bar !== currentBar);
+      return [...rest, { id: `ch-${Date.now()}`, bar: currentBar, name }].sort((a, b) => a.bar - b.bar);
+    });
+  };
+  const addMarkerAtPlayhead = () => {
+    const label = `Marker ${markers.length + 1}`;
+    setMarkers(prev => [...prev, { id: `mk-${Date.now()}`, time: currentTime, label }].sort((a, b) => a.time - b.time));
+    showToast(`${label} dropped at ${fmtTime(currentTime)}. Rename it in Arrange.`);
+  };
+  const addSectionAtPlayhead = () => {
+    const label = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'][arrSections.length % 5];
+    setArrSections(prev => [...prev, { id: `sec-${Date.now()}`, label, startBar: currentBar, bars: 4 }].sort((a, b) => a.startBar - b.startBar));
+  };
+  const jumpToSection = (sec: ArrSection) => {
+    const barDurLocal = (60 / bpm) * beatsPerBar;
+    seekAll(sec.startBar * barDurLocal);
+    setLoopStart(sec.startBar * barDurLocal);
+    setLoopEnd((sec.startBar + sec.bars) * barDurLocal);
+    setLoopOn(true);
+  };
+
   // --- Project save / load / export / import (localStorage + JSON file) ---
   const serializeProject = (name: string) => ({
     app: 'swcafe-studio', version: 1, name, savedAt: Date.now(),
     bpm, timeSignature, speed, masterVolume, loopOn, loopStart, loopEnd,
     quantize, qSwing, snapOn, pattern, seqVolume, seqSync,
+    chords, markers, arrSections,
+    playerStyle, playerKey, playerProg, playerBars, playerCx, playerSeed,
+    bounceFormat, bounceRate, bounceMono,
     loadedSongId: loadedSong?.id || null, loadedSongTitle: loadedSong?.title || null,
     genTitle, genStyle, genLyrics, genLength,
     lanes: lanes.map(l => ({
@@ -1628,6 +2178,16 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     setQuantize(proj.quantize || 'Off'); setQSwing(proj.qSwing ?? 50); setSnapOn(proj.snapOn !== false);
     if (proj.pattern) setPattern({ ...emptyPattern(), ...proj.pattern });
     setSeqVolume(proj.seqVolume ?? 85); setSeqSync(proj.seqSync !== false);
+    setChords(proj.chords || []); setMarkers(proj.markers || []); setArrSections(proj.arrSections || []);
+    if (proj.playerStyle) setPlayerStyle(proj.playerStyle);
+    if (proj.playerKey) setPlayerKey(proj.playerKey);
+    if (proj.playerProg) setPlayerProg(proj.playerProg);
+    if (proj.playerBars) setPlayerBars(proj.playerBars);
+    if (proj.playerCx !== undefined) setPlayerCx(proj.playerCx);
+    if (proj.playerSeed !== undefined) setPlayerSeed(proj.playerSeed);
+    if (proj.bounceFormat) setBounceFormat(proj.bounceFormat);
+    if (proj.bounceRate) setBounceRate(proj.bounceRate);
+    setBounceMono(!!proj.bounceMono);
     setGenTitle(proj.genTitle || ''); setGenStyle(proj.genStyle || 'atmospheric, cinematic soul');
     setGenLyrics(proj.genLyrics || '[Intro]\n[Verse]\n[Chorus]\n[Outro]'); setGenLength(proj.genLength || 30);
     const song = proj.loadedSongId ? library.find(s2 => s2.id === proj.loadedSongId) || null : null;
@@ -1711,7 +2271,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     }, 900);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lanes, midiLanes, bpm, timeSignature, pattern, masterVolume, quantize, qSwing]);
+  }, [lanes, midiLanes, bpm, timeSignature, pattern, masterVolume, quantize, qSwing, chords, markers, arrSections]);
 
   // --- Beginner guide progress + one-tap actions ---
   const toggleGuideStep = (id: string) => {
@@ -1732,6 +2292,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     else if (action === 'sequencer') setPanel('sequencer');
     else if (action === 'project') setPanel('project');
     else if (action === 'bounce') { setPanel(null); void bounceMix(); }
+    else if (action === 'players') setPanel('players');
+    else if (action === 'arrange') setPanel('arrange');
+    else if (action === 'plugins') setPanel('plugins');
+    else if (action === 'hum') setPanel('hum');
   };
   const exportAllStems = async () => {
     const targets = [
@@ -1757,6 +2321,30 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, lanes, midiLanes, seqSync]);
+  // Keyboard shortcuts: undo/redo + transport/panel keys (not while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+      if (mod || e.altKey) return;
+      const barDurLocal = (60 / bpmRef.current) * beatsPerBar;
+      if (e.key === 'Home') { e.preventDefault(); seekAll(0); }
+      else if (e.key === ',') seekAll(Math.max(0, currentTimeRef.current - barDurLocal));
+      else if (e.key === '.') seekAll(currentTimeRef.current + barDurLocal);
+      else if (typingOn) return; // letter keys are piano keys while Keys is on
+      else if (e.key.toLowerCase() === 'l') setLoopOn(v => !v);
+      else if (e.key.toLowerCase() === 'm') addMarkerAtPlayhead();
+      else if (e.key.toLowerCase() === 'b') toggleBrowser();
+      else if (e.key.toLowerCase() === 'x') toggleMixer();
+      else if (e.key.toLowerCase() === 'i') setInspectorOpen(v => !v);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typingOn, beatsPerBar, markers, currentTime, bpm]);
   // Transport ticker: clock, cycle wrap, metronome, clip-region element
   // sync, automation/fade tracking. Runs for audio, MIDI-only, recording.
   useEffect(() => {
@@ -1882,7 +2470,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         const buffer = await decodeCtx.decodeAudioData(arr);
         decoded.push({ buffer, lane });
       }
-      const sampleRate = decoded.length > 0 ? decoded[0].buffer.sampleRate : 44100;
+      const sampleRate = bounceRate || 44100;
       const audioDur = decoded.length > 0 ? Math.max(...decoded.map(d => (d.lane.clipStart || 0) + Math.max(0, ((d.lane.trimEnd ?? d.buffer.duration) - (d.lane.trimStart || 0))))) : 0;
       const midiDur = srcMidi.reduce((m, l) => Math.max(m, ...l.notes.map(n => n.end)), 0);
       const maxDur = Math.max(audioDur, midiDur, 1);
@@ -1962,17 +2550,18 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         gain.connect(pan);
         pan.connect(fx.input); fx.output.connect(off.destination);
         lane.notes.forEach(note => {
-          playSynthNote(off, gain, { midi: note.pitch, velocity: note.velocity, when: note.start, duration: Math.max(0.05, note.end - note.start) });
+          playSynthNote(off, gain, { midi: note.pitch, velocity: note.velocity, when: note.start, duration: Math.max(0.05, note.end - note.start), instrument: lane.instrument || 'grand-piano' });
         });
       });
       const rendered = await off.startRendering();
-      const blob = encodeWav(rendered.getChannelData(0), rendered.getChannelData(1), sampleRate);
+      const blob = encodeWavFormat(rendered.getChannelData(0), rendered.getChannelData(1), sampleRate, bounceFormat, bounceMono);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = stem ? `${stem.name.replace(/[^\w-]+/g, '_')}_stem.wav` : `${(loadedSong?.title || 'swcafe-mix').replace(/[^\w-]+/g, '_')}_mix.wav`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      showToast(stem ? `Stem exported: ${stem.name} (own lane only, automation included).` : 'Mix bounced to WAV (MIDI lanes rendered with the preview synth voice).');
+      const fmtLabel = `${bounceFormat === 'wav16' ? '16-bit' : bounceFormat === 'wav24' ? '24-bit' : '32-bit float'} WAV ${sampleRate / 1000}k${bounceMono ? ' mono' : ''}`;
+      showToast(stem ? `Stem exported: ${stem.name} (${fmtLabel}, automation included).` : `Mix bounced (${fmtLabel}). MIDI lanes use the preview synth voice; WAM inserts are live-only and not in the bounce.`);
     } catch {
       if (stem) showToast('Stem export needs decodable audio for that lane.');
       else { showToast('Bounce needs decodable audio — downloading the master file instead.'); await downloadMaster(); }
@@ -2110,6 +2699,12 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         <button onClick={() => setPanel(panel === 'learn' ? null : 'learn')} title="Learn — beginner guide, shortcuts, glossary" className="hover:text-amber-200 font-bold text-amber-200/90">🎓 Learn</button>
         <button onClick={() => setPanel(panel === 'sequencer' ? null : 'sequencer')} title="Step Sequencer — build a drum pattern" className="hover:text-amber-200 font-bold text-amber-200/90">🥁 Sequencer</button>
         <button onClick={() => setPanel(panel === 'project' ? null : 'project')} title="Project — save, load, export, stems" className="hover:text-amber-200 font-bold text-amber-200/90">💾 Project</button>
+        <button onClick={() => setPanel(panel === 'players' ? null : 'players')} title="Session Players — generated bass/keys/drums following your chord track" className="hover:text-amber-200 font-bold text-amber-200/90">🎸 Players</button>
+        <button onClick={() => setPanel(panel === 'arrange' ? null : 'arrange')} title="Arrange — chord track, markers, sections" className="hover:text-amber-200 font-bold text-amber-200/90">🧭 Arrange</button>
+        <button onClick={() => setPanel(panel === 'hum' ? null : 'hum')} title="Hum to Instrument — hum a melody, get editable MIDI" className="hover:text-amber-200 font-bold text-amber-200/90">🎤 Hum</button>
+        <button onClick={() => setPanel(panel === 'plugins' ? null : 'plugins')} title="Plugins — third-party WAM web plugins by URL (VST/AU cannot run in a browser)" className="hover:text-amber-200 font-bold text-amber-200/90">🔌 Plugins</button>
+        <button onClick={undo} disabled={undoCount === 0} title="Undo (Ctrl+Z)" className="hover:text-amber-200 disabled:opacity-35">↩ Undo</button>
+        <button onClick={redo} disabled={redoCount === 0} title="Redo (Ctrl+Shift+Z)" className="hover:text-amber-200 disabled:opacity-35">↪ Redo</button>
         <span className="ml-auto pl-4 text-[10px] text-zinc-500 truncate max-w-[180px] shrink-0">{loadedSong ? loadedSong.title : 'Untitled — Tracks'}</span>
       </div>
       {/* CONTROL BAR — transport left, LCD dead-center like the picture */}
@@ -2227,8 +2822,37 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                 </div>
                 <div className="space-y-2">
                   <div className="flex rounded-full bg-black/40 border border-white/10 p-0.5">{(['Loops','One-Shots'] as const).map(t=><button key={t} onClick={()=>setBrowserTab(t)} className={`flex-1 py-1 rounded-full text-[9px] font-black ${browserTab===t?'bg-gradient-to-r from-amber-200 to-[#d4af37] text-black':'text-zinc-400'}`}>{t}</button>)}</div>
-                  <p className="text-[9px] text-zinc-500 leading-snug">{browserCat==='Instruments'?'Added a new Inst track — synth preview voice, edit it in the piano roll.':browserCat==='Effects'||browserCat==='Plug-in Presets'?'Effects live in the Inspector rack on the selected track (real Web Audio inserts).':`${browserTab} browse your saved songs below. No separate loop/one-shot pack is connected yet — nothing here is faked.`}</p>
+                  <p className="text-[9px] text-zinc-500 leading-snug">{browserCat==='Instruments'?'Added a new Inst track — synth preview voice, edit it in the piano roll.':browserCat==='Effects'||browserCat==='Plug-in Presets'?'Effects live in the Inspector rack on the selected track (real Web Audio inserts).':`${browserTab}: CC0 808 samples + built-in synthesized pack below (preview ▶, add as track ＋), plus your saved songs.`}</p>
                 </div>
+              </div>
+            </div>
+            <div className="space-y-2 border-t border-white/5 pt-4">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">{browserTab} — CC0 samples (808)</span>
+              <div className="space-y-1 max-h-52 overflow-y-auto custom-scrollbar pr-1">
+                {CC0_SAMPLES.filter(item => (browserTab === 'Loops' ? item.kind === 'loop' : item.kind === 'one-shot') && (!browserSearch || `${item.name} ${item.category}`.toLowerCase().includes(browserSearch.toLowerCase()))).map(item => (
+                  <div key={item.id} className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-amber-400/[0.05] border border-amber-400/15">
+                    <button onClick={() => void previewCc0(item)} title={`Preview ${item.name}${item.bpm ? ` (tempo-matched to ${bpm} BPM)` : ''}`} className="w-6 h-6 shrink-0 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-200 text-[9px] hover:bg-amber-400/30">▶</button>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[10px] font-bold text-zinc-200 truncate">{item.name}</span>
+                      <span className="block text-[8px] text-zinc-500">{item.category}{item.bpm ? ` · ${item.bpm} BPM · ${item.bars || 2} bars` : ''} · CC0</span>
+                    </span>
+                    <button onClick={() => addCc0AsTrack(item)} title="Add as track" className="shrink-0 px-2 py-1 rounded-md bg-white/10 hover:bg-amber-400/25 text-[9px] font-black uppercase text-zinc-100">＋ Track</button>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[8px] text-zinc-600 leading-snug">CC0 1.0 public-domain 808 samples — free for commercial use, no attribution required. Loops Flex-match to your BPM when added.</p>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 block pt-1">{browserTab} Pack — synthesized</span>
+              <div className="space-y-1 max-h-52 overflow-y-auto custom-scrollbar pr-1">
+                {LOOP_PACK.filter(item => (browserTab === 'Loops' ? item.kind === 'loop' : item.kind === 'one-shot') && (!browserSearch || `${item.name} ${item.genre}`.toLowerCase().includes(browserSearch.toLowerCase()))).map(item => (
+                  <div key={item.id} className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/[0.04] border border-white/5">
+                    <button onClick={() => previewPackItem(item)} title={`Preview ${item.name} at ${bpm} BPM`} className="w-6 h-6 shrink-0 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-200 text-[9px] hover:bg-amber-400/30">▶</button>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[10px] font-bold text-zinc-200 truncate">{item.name}</span>
+                      <span className="block text-[8px] text-zinc-500">{item.genre}{item.kind === 'loop' ? ` · ${item.bars} bars · loops` : ' · one-shot'}</span>
+                    </span>
+                    <button onClick={() => void addPackItemAsTrack(item)} title="Add as track" className="shrink-0 px-2 py-1 rounded-md bg-white/10 hover:bg-amber-400/25 text-[9px] font-black uppercase text-zinc-100">＋ Track</button>
+                  </div>
+                ))}
               </div>
             </div>
             <div className="space-y-2 border-t border-white/5 pt-4">
@@ -2294,7 +2918,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
 
             <div className="space-y-2 border-t border-white/5 pt-4">
               <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">About these lanes</span>
-              <p className="text-[10px] text-zinc-500 leading-relaxed">Stem separation is not connected to a real engine yet, so there are no stem lanes today — upload audio files to layer real lanes, or generate a track. Uploaded lanes live in this session only; they are not saved to the library.</p>
+              <p className="text-[10px] text-zinc-500 leading-relaxed">Stem split (Project panel) is a spectral approximation — center/bass/bright/sides with bleed, not a trained model. Uploaded lanes live in this session only; they are not saved to the library.</p>
               <p className="text-[10px] text-zinc-500 leading-relaxed">MIDI lanes play a simple synth preview voice — not a sampled instrument. Double-click any clip for its Clip Settings (volume, pitch, loop, reverse, stretch, fades). Right-click a clip to rename it. Shift-H hides a lane, Shift-Alt-H shows hidden lanes again.</p>
               <button onClick={onOpenVoice} className="w-full py-2 rounded-lg bg-white/[0.06] backdrop-blur-md hover:bg-white/10 border border-white/5 text-[10px] font-black uppercase tracking-wider text-amber-200 transition-colors">+ Voice</button>
             </div>
@@ -2358,7 +2982,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   onChange={(e) => updateLane(selectedLane.id, { stretch: parseFloat(e.target.value) })}
                   className="w-full accent-[#d4af37] cursor-pointer h-1"
                 />
-                <p className="text-[9px] text-zinc-600 leading-snug">Rate-based stretch: it changes tempo and pitch together (there is no pitch-preserving timestretch engine yet).</p>
+                <p className="text-[9px] text-zinc-600 leading-snug">Tape-style stretch moves tempo and pitch together. Turn on Flex preview below to hold pitch, or Apply Flex to bake pitch/time independently.</p>
               </div>
               <div className="flex gap-2">
                 <button
@@ -2405,7 +3029,25 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               </div>
               <div className="space-y-1 border-t border-white/5 pt-3">
                 <span className="text-[9px] font-extrabold text-zinc-500 uppercase block">Honest limits</span>
-                <p className="text-[9px] text-zinc-600 leading-relaxed">Pitch and timestretch both use playback rate, so they move tempo and pitch together. Reverse re-encodes the clip as a WAV file for this session only. Section timings stay proportional/approximate.</p>
+                <div className="space-y-1.5 rounded-lg bg-amber-400/[0.06] border border-amber-400/20 p-2">
+                  <span className="text-[9px] font-black uppercase tracking-widest text-amber-200 block">Flex time / pitch</span>
+                  <button
+                    onClick={() => updateLane(selectedLane.id, { flex: !selectedLane.flex })}
+                    className={`w-full py-1.5 rounded-lg text-[10px] font-black uppercase border transition-colors ${selectedLane.flex ? 'bg-amber-400/20 text-amber-200 border-amber-400/40' : 'bg-white/5 text-zinc-400 border-white/10 hover:bg-white/10'}`}
+                    title="Flex preview: stretch keeps pitch (browser pitch-preserving playback)"
+                  >Flex preview {selectedLane.flex ? 'On — pitch held' : 'Off — tape style'}</button>
+                  <button
+                    onClick={() => void applyFlex(selectedLane)}
+                    disabled={flexBusyId === selectedLane.id || (Math.abs(selectedLane.pitch) < 0.01 && Math.abs(selectedLane.stretch - 1) < 0.01)}
+                    className="w-full py-1.5 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[10px] font-black uppercase disabled:opacity-40"
+                    title="Render pitch + stretch into the clip (granular, pitch and tempo independent)"
+                  >{flexBusyId === selectedLane.id ? 'Rendering Flex…' : 'Apply Flex to clip'}</button>
+                  {selectedLane.flexOriginalUrl && (
+                    <button onClick={() => revertFlex(selectedLane)} className="w-full py-1 rounded-lg bg-white/5 border border-white/10 text-[9px] font-black uppercase text-zinc-300">Revert Flex</button>
+                  )}
+                  <p className="text-[8px] text-zinc-500 leading-snug">Set Fine pitch + Timestretch above, then Apply: pitch moves without tempo, tempo moves without pitch (granular render — extreme moves warble). Flex preview holds pitch live while you audition stretch.</p>
+                </div>
+                <p className="text-[9px] text-zinc-600 leading-relaxed">Without Flex, pitch and timestretch use playback rate (tempo and pitch move together, tape-style). Reverse re-encodes the clip as a WAV file for this session only.</p>
               </div>
             </div>
           </div>
@@ -2427,6 +3069,25 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   <p className="text-[8px] text-zinc-600 leading-snug">Quantize sets ruler snap. Q-Swing swings the Step Sequencer's off-beats for real; piano-roll notes are not swung yet. Piano-roll Quantize 1/4 edits notes for real.</p>
                   <div className="border-t border-white/5 pt-2 space-y-1.5">
                     <span className="text-[10px] font-black text-zinc-300 uppercase tracking-widest block">Track: {fxTarget?.name || '—'}</span>
+                    {fxTarget?.kind === 'midi' && (() => {
+                      const ml = midiLanes.find(l => l.id === fxTarget.id);
+                      const current = ml?.instrument || 'grand-piano';
+                      return (
+                        <div className="space-y-1">
+                          <label className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">Instrument
+                            <select value={current} onChange={e => { const v = e.target.value as InstrumentVoice; updateMidiLane(fxTarget.id, { instrument: v }); previewInstrument(v); }}
+                              className="flex-1 min-w-0 bg-white/[0.06] border border-white/10 rounded px-1.5 py-1 text-[10px] text-amber-200 outline-none" title="Synthesized instrument for this MIDI track (32 in the library)">
+                              {[...new Set(INSTRUMENT_LIBRARY.map(i => i.family))].map(fam => (
+                                <optgroup key={fam} label={fam}>
+                                  {INSTRUMENT_LIBRARY.filter(i => i.family === fam).map(i => <option key={i.id} value={i.id}>{i.label}</option>)}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </label>
+                          <button onClick={() => previewInstrument(current)} className="w-full py-1 rounded-lg bg-white/5 border border-white/10 text-[9px] font-black uppercase text-zinc-300 hover:text-amber-200">▶ Preview {instrumentLabel(current)}</button>
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center justify-between text-[10px] text-zinc-400"><span>Color</span><span className="flex gap-1">{LANE_COLORS.map(c=><button key={c} title="Set track color" onClick={()=>{if(selectedLane)updateLane(selectedLane.id,{color:c}); else if(selectedMidiLaneId)updateMidiLane(selectedMidiLaneId,{color:c});}} className="w-4 h-4 rounded" style={{background:c}} />)}</span></div>
                     <div className="flex justify-between text-[10px] text-zinc-400"><span>Icon</span><span>{selectedLane?'♪ audio':'🎹 MIDI'}</span></div>
                     <div className="flex justify-between text-[10px] text-zinc-400"><span>Default Region Type</span><span className="font-mono">{selectedLane?'Audio':'MIDI'}</span></div>
@@ -2544,7 +3205,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                         </div>
                         {pluginPromptNote && <p className="text-[9px] text-zinc-400 leading-snug">{pluginPromptNote}</p>}
                         <p className="text-[9px] text-zinc-600 leading-snug">
-                          Preset-matching: your words are matched to the built-in library (chorus, auto-pan, delay, reverb). This does not generate new DSP code. Pitch effects are not available — no pitch engine is connected. Effects are live on the lane and included in Bounce Mix.
+                          Preset-matching: your words are matched to the built-in library (chorus, auto-pan, delay, reverb). This does not generate new DSP code. For pitch/time moves use Flex in Clip Settings. Third-party WAM web plugins load in the Plugins panel (live-only). Built-in effects are live on the lane and included in Bounce Mix.
                         </p>
                       </div>
                     </>
@@ -2589,7 +3250,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
 
                 <div className="space-y-2 bg-white/[0.05] backdrop-blur-xl border border-white/5 rounded-2xl p-3.5">
                   <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest block">Session notes</span>
-                  <p className="text-[10px] text-zinc-500 leading-relaxed">BPM and time signature set the bar grid only — they do not retime audio. Speed (0.5×/1×/2×) changes real playback rate. Clip pitch and timestretch are also rate-based: they move tempo and pitch together, since there is no pitch-preserving timestretch engine yet. MIDI lanes play a simple synth preview voice, not a sampled instrument. Lane effects (chorus, auto-pan, delay, reverb) are real Web Audio inserts — live on the lane and included in Bounce Mix. The Plugin Builder matches your words to presets from that library; it does not generate new DSP, and pitch effects are not available.</p>
+                  <p className="text-[10px] text-zinc-500 leading-relaxed">BPM and time signature set the bar grid only — they do not retime audio. Speed (0.5×/1×/2×) changes real playback rate. Clip pitch/timestretch are tape-style by default; Flex preview holds pitch live and Apply Flex renders pitch/time independently (granular). MIDI lanes play a simple synth preview voice, not a sampled instrument. Lane effects (chorus, auto-pan, delay, reverb) are real Web Audio inserts — live on the lane and included in Bounce Mix. The Plugin Builder matches your words to presets from that library; it does not generate new DSP. Third-party WAM plugins (Plugins panel) are live-only; native VST/AU cannot run in a browser.</p>
                 </div>
             </>
             {(
@@ -2691,6 +3352,45 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500 z-20 pointer-events-none shadow-[0_0_12px_rgba(239,68,68,0.7)]" style={{ left: `${playheadPctReal}%` }}>
                 <div className="w-2.5 h-2.5 bg-red-500 rounded-full -ml-[4.5px] -mt-0.5 border border-white/20 shadow-md"></div>
               </div>
+            </div>
+          </div>
+
+          {/* Chord track + markers strip */}
+          <div className="h-9 bg-amber-400/[0.04] border-b border-white/5 flex relative shrink-0 select-none">
+            <button onClick={() => setPanel('arrange')} className="w-[214px] xl:w-[292px] h-full border-r border-white/5 bg-[#121110] shrink-0 flex items-center px-3 sticky left-0 z-30 text-left" title="Open Arrange — chord track, markers, sections">
+              <span className="text-[9px] font-black text-amber-200/80 uppercase tracking-widest font-mono">Chords · Markers</span>
+            </button>
+            <div className="flex-1 h-full relative">
+              {chords.length === 0 && markers.length === 0 && (
+                <button onClick={() => setPanel('arrange')} className="text-[9px] text-zinc-500 hover:text-amber-200 px-3 h-full">Add a chord track + markers in Arrange — session players follow the chords. (M drops a marker)</button>
+              )}
+              {[...chords].sort((a, b) => a.bar - b.bar).map((ch, i, arr) => {
+                const nextBar = arr[i + 1]?.bar ?? Math.max(ch.bar + 1, totalBars);
+                const left = (ch.bar * barDur / gridDur) * 100;
+                const width = Math.max(1.5, ((nextBar - ch.bar) * barDur / gridDur) * 100);
+                const active = chordAtBar(chords, Math.floor(currentTime / barDur))?.id === ch.id;
+                return (
+                  <button key={ch.id} onClick={() => seekAll(ch.bar * barDur)} title={`Bar ${ch.bar + 1}: ${ch.name}${parseChord(ch.name) ? '' : ' (unrecognized chord — players skip it)'}`}
+                    className={`absolute top-0 h-[22px] border-r border-amber-400/20 px-1.5 text-left truncate ${active ? 'bg-amber-400/25 text-amber-100' : 'bg-amber-400/[0.07] text-amber-200/80 hover:bg-amber-400/15'}`}
+                    style={{ left: `${left}%`, width: `${width}%` }}>
+                    <span className="text-[9px] font-black truncate block">{ch.name}</span>
+                  </button>
+                );
+              })}
+              {markers.map(mk => (
+                <button key={mk.id} onClick={() => seekAll(mk.time)} title={`${mk.label} — ${fmtTime(mk.time)}`}
+                  className="absolute bottom-0 h-[14px] flex items-center gap-0.5 text-[8px] font-bold text-red-300 hover:text-red-100"
+                  style={{ left: `${Math.min(98, (mk.time / gridDur) * 100)}%` }}>
+                  <span className="text-red-400">▼</span><span className="truncate max-w-[70px]">{mk.label}</span>
+                </button>
+              ))}
+              {arrSections.map(sec => (
+                <button key={sec.id} onClick={() => jumpToSection(sec)} title={`${sec.label} — bars ${sec.startBar + 1}–${sec.startBar + sec.bars} (click: jump + loop)`}
+                  className="absolute top-0 h-[22px] border border-dashed border-white/25 rounded-sm px-1 text-[8px] font-black uppercase text-zinc-300 bg-white/[0.04] hover:bg-white/10 truncate"
+                  style={{ left: `${(sec.startBar * barDur / gridDur) * 100}%`, width: `${Math.max(2, (sec.bars * barDur / gridDur) * 100)}%`, marginTop: 0, opacity: chords.length ? 0.55 : 1 }}>
+                  {sec.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -3104,9 +3804,9 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         <div className="absolute top-0 right-0 bottom-0 w-[min(440px,94vw)] z-50 bg-[#0d0c0a]/95 backdrop-blur-2xl border-l border-amber-400/25 shadow-2xl flex flex-col">
           <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10 shrink-0">
             <span className="text-[12px] font-black uppercase tracking-widest text-amber-200 flex-1">
-              {panel === 'learn' ? '🎓 Beginner Guide' : panel === 'sequencer' ? '🥁 Step Sequencer' : '💾 Project'}
+              {panel === 'learn' ? '🎓 Beginner Guide' : panel === 'sequencer' ? '🥁 Step Sequencer' : panel === 'players' ? '🎸 Session Players' : panel === 'arrange' ? '🧭 Arrange' : panel === 'plugins' ? '🔌 Plugins (WAM)' : panel === 'hum' ? '🎤 Hum to Instrument' : '💾 Project'}
             </span>
-            {(['learn', 'sequencer', 'project'] as const).map(t => (
+            {(['learn', 'sequencer', 'players', 'hum', 'arrange', 'plugins', 'project'] as const).map(t => (
               <button key={t} onClick={() => setPanel(t)} className={`px-2 py-1 rounded-full text-[9px] font-black uppercase border ${panel === t ? 'bg-amber-400/20 text-amber-100 border-amber-400/40' : 'bg-white/5 text-zinc-400 border-white/10 hover:text-zinc-200'}`}>{t}</button>
             ))}
             <button onClick={() => setPanel(null)} className="text-zinc-400 hover:text-white text-sm px-1" title="Close panel">✕</button>
@@ -3225,9 +3925,242 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   Sync with transport — drums start/stop with Studio Play
                 </label>
                 <button onClick={() => void addPatternAsTrack()} className="w-full py-2.5 rounded-lg bg-white/10 hover:bg-amber-400/20 border border-amber-400/30 text-amber-100 text-[10px] font-black uppercase">＋ Add as track (4-bar loop lane)</button>
-                <p className="text-[9px] text-zinc-600 leading-snug">Drums are synthesized in your browser (kick/snare/clap/hats/shaker/tom/rim). Session players (virtual bassist/pianist) are not connected yet — this sequencer plus the piano roll cover that ground.</p>
+                <p className="text-[9px] text-zinc-600 leading-snug">Drums are synthesized in your browser (kick/snare/clap/hats/shaker/tom/rim). Want a full band? Session Players generate bass + keys + drums following your chord track.</p>
               </>
             )}
+
+
+
+            {panel === 'hum' && (
+              <>
+                <p className="text-[10px] text-zinc-400 leading-relaxed">Hum, sing or whistle a melody — Studio tracks the pitch (autocorrelation), segments it into notes, and creates an editable MIDI track played by the instrument you pick. One note at a time; chords confuse it.</p>
+                <div className="rounded-2xl bg-black/40 border border-amber-400/25 p-4 text-center space-y-2">
+                  <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500 block">Hearing</span>
+                  <span className={`block text-4xl font-black font-mono ${humRecording ? 'text-amber-200' : 'text-zinc-600'}`}>{humLiveNote}</span>
+                  <button onClick={() => void toggleHumRecording()}
+                    className={`w-full py-3 rounded-xl text-[11px] font-black uppercase tracking-widest transition-all ${humRecording ? 'bg-red-500 text-white animate-pulse' : 'bg-gradient-to-r from-amber-200 to-[#d4af37] text-black'}`}>
+                    {humRecording ? '● Stop — make my notes' : '🎤 Start humming'}
+                  </button>
+                  {humStatus && <p className="text-[10px] text-zinc-400 leading-snug">{humStatus}</p>}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[9px] font-bold text-zinc-400 uppercase col-span-2">Play it as
+                    <span className="mt-1 flex gap-1.5">
+                      <select value={humInstrument} onChange={e => { const v = e.target.value as HumInstrument; setHumInstrument(v); previewInstrument(v); }}
+                        className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-zinc-100 outline-none">
+                        {[...new Set(HUM_INSTRUMENTS.map(i => i.family))].map(fam => (
+                          <optgroup key={fam} label={fam}>
+                            {HUM_INSTRUMENTS.filter(i => i.family === fam).map(i => <option key={i.id} value={i.id}>{i.label}</option>)}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <button onClick={() => previewInstrument(humInstrument)} className="px-3 rounded-lg bg-white/10 text-[10px] font-black text-zinc-100" title="Preview instrument">▶</button>
+                    </span>
+                  </label>
+                  <label className="text-[9px] font-bold text-zinc-400 uppercase">Quantize notes
+                    <select value={humQuantize} onChange={e => setHumQuantize(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-zinc-100 outline-none">
+                      <option>Off</option><option>1/4</option><option>1/8</option><option>1/16</option>
+                    </select>
+                  </label>
+                  <label className="text-[9px] font-bold text-zinc-400 uppercase">Octave shift
+                    <select value={humOctave} onChange={e => setHumOctave(parseInt(e.target.value))} className="mt-1 w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-zinc-100 outline-none">
+                      <option value={-1}>Down 1 (bass)</option>
+                      <option value={0}>As hummed</option>
+                      <option value={1}>Up 1</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="text-[9px] text-zinc-500 leading-snug">32 synthesized instruments in the library — every MIDI/hum track can wear a different one (Inspector → Instrument). Quantize snaps note starts to the {bpm} BPM grid. Notes land in the piano roll for editing; velocity follows how loud you hummed.</p>
+                <button onClick={() => humFileRef.current?.click()} className="w-full py-2 rounded-lg bg-white/10 border border-white/10 text-[9px] font-black uppercase text-zinc-100">Or analyze a hum audio file…</button>
+                <input ref={humFileRef} type="file" accept="audio/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void humFromFile(f); }} />
+                <p className="text-[9px] text-zinc-600 leading-snug">Honest limits: monophonic only, breathy tones can jump octaves, noisy rooms add stray notes. Fix anything in the piano roll — that is what it is for.</p>
+              </>
+            )}
+
+            {panel === 'players' && (
+              <>
+                <p className="text-[10px] text-zinc-400 leading-relaxed">A generated band that follows your <b className="text-amber-200">chord track</b> (Arrange panel) — or the progression below if the chord track is empty. Rule-based parts, fully editable in the piano roll. Not a sampled band.</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[9px] font-bold text-zinc-400 uppercase">Style
+                    <select value={playerStyle} onChange={e => setPlayerStyle(e.target.value as PlayerStyle)} className="mt-1 w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-zinc-100 outline-none">
+                      {PLAYER_STYLES.map(st => <option key={st} value={st}>{st}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[9px] font-bold text-zinc-400 uppercase">Key
+                    <select value={playerKey} onChange={e => setPlayerKey(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-zinc-100 outline-none">
+                      {KEY_NAMES.map(k => <option key={k} value={k}>{k}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[9px] font-bold text-zinc-400 uppercase col-span-2">Progression (when chord track is empty)
+                    <select value={playerProg} onChange={e => setPlayerProg(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-zinc-100 outline-none">
+                      {PROGRESSIONS.map(pr => <option key={pr.name} value={pr.name}>{pr.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[9px] font-bold text-zinc-400 uppercase">Bars
+                    <select value={playerBars} onChange={e => setPlayerBars(parseInt(e.target.value))} className="mt-1 w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-zinc-100 outline-none">
+                      {[2, 4, 8, 16].map(b => <option key={b} value={b}>{b} bars</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[9px] font-bold text-zinc-400 uppercase">Variation seed
+                    <span className="mt-1 flex gap-1">
+                      <input type="number" value={playerSeed} onChange={e => setPlayerSeed(parseInt(e.target.value) || 1)} className="w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-zinc-100 outline-none" />
+                      <button onClick={() => setPlayerSeed(Math.floor(Math.random() * 9999) + 1)} className="px-2 rounded-lg bg-white/10 text-[10px] font-black text-zinc-200" title="Random seed — new variation">🎲</button>
+                    </span>
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-[10px] text-zinc-400">Complexity
+                  <input type="range" min="0" max="100" value={playerCx} onChange={e => setPlayerCx(parseInt(e.target.value))} className="flex-1 accent-[#d4af37] h-1 cursor-pointer" />
+                  <span className="font-mono text-zinc-300">{playerCx}%</span>
+                </label>
+                <p className="text-[9px] text-zinc-500 leading-snug">{chords.length > 0 ? `Following your chord track (${chords.length} chords).` : `Chord track is empty — using ${playerProg} in ${playerKey}.`} At {bpm} BPM.</p>
+                <button onClick={() => generatePlayers('all')} className="w-full py-2.5 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[10px] font-black uppercase">🎸 Generate full band (bass + keys + drums)</button>
+                <div className="grid grid-cols-3 gap-2">
+                  <button onClick={() => generatePlayers('bass')} className="py-2 rounded-lg bg-white/10 border border-white/10 text-[9px] font-black uppercase text-zinc-100">Bass only</button>
+                  <button onClick={() => generatePlayers('keys')} className="py-2 rounded-lg bg-white/10 border border-white/10 text-[9px] font-black uppercase text-zinc-100">Keys only</button>
+                  <button onClick={() => generatePlayers('drums')} className="py-2 rounded-lg bg-white/10 border border-white/10 text-[9px] font-black uppercase text-zinc-100">Drums only</button>
+                </div>
+                <button onClick={() => { setChords(progressionChords(playerKey, playerProg, playerBars)); showToast(`Chord track written: ${playerProg} in ${playerKey}, ${playerBars} bars. Edit it in Arrange.`); }} className="w-full py-2 rounded-lg bg-amber-400/10 border border-amber-400/30 text-amber-100 text-[9px] font-black uppercase">Write this progression to the chord track</button>
+              </>
+            )}
+
+            {panel === 'arrange' && (
+              <>
+                <div className="space-y-2 rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Chord track</span>
+                  <p className="text-[9px] text-zinc-500 leading-snug">One chord per bar (Cmaj7, F#m7, Bb9, G/B…). Session players follow these. Playhead is at bar {currentBar + 1}.</p>
+                  <div className="flex gap-2">
+                    <button onClick={() => addChordAtPlayhead()} className="flex-1 py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[9px] font-black uppercase">＋ Chord at bar {currentBar + 1}</button>
+                    <button onClick={() => { setChords(progressionChords(playerKey, playerProg, playerBars)); }} className="flex-1 py-2 rounded-lg bg-white/10 border border-white/10 text-[9px] font-black uppercase text-zinc-100">Fill {playerProg} in {playerKey}</button>
+                    {chords.length > 0 && <button onClick={() => setChords([])} className="px-2 py-2 rounded-lg bg-white/5 text-[9px] font-black uppercase text-zinc-400 hover:text-red-300">Clear</button>}
+                  </div>
+                  {[...chords].sort((a, b) => a.bar - b.bar).map(ch => (
+                    <div key={ch.id} className="flex items-center gap-2 rounded-lg bg-black/30 border border-white/10 px-2 py-1.5">
+                      <span className="text-[9px] font-mono text-zinc-500 w-12 shrink-0">Bar {ch.bar + 1}</span>
+                      <input value={ch.name} onChange={e => setChords(prev => prev.map(x => (x.id === ch.id ? { ...x, name: e.target.value } : x)))}
+                        className={`flex-1 min-w-0 bg-transparent text-[12px] font-black outline-none ${parseChord(ch.name) ? 'text-amber-100' : 'text-red-300'}`} title={parseChord(ch.name) ? 'Chord recognized' : 'Not recognized — players skip this bar'} />
+                      <button onClick={() => seekAll(ch.bar * ((60 / bpm) * beatsPerBar))} className="text-[9px] font-black text-zinc-400 hover:text-amber-200">▶</button>
+                      <button onClick={() => setChords(prev => prev.filter(x => x.id !== ch.id))} className="text-zinc-500 hover:text-red-300 text-xs">✕</button>
+                    </div>
+                  ))}
+                  {chords.length === 0 && <p className="text-[10px] text-zinc-500">No chords yet — fill a progression or drop chords at the playhead.</p>}
+                </div>
+                <div className="space-y-2 rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Markers</span>
+                  <button onClick={addMarkerAtPlayhead} className="w-full py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[9px] font-black uppercase">▼ Drop marker at {fmtTime(currentTime)} (M)</button>
+                  {markers.map(mk => (
+                    <div key={mk.id} className="flex items-center gap-2 rounded-lg bg-black/30 border border-white/10 px-2 py-1.5">
+                      <span className="text-[9px] font-mono text-zinc-500 w-10 shrink-0">{fmtTime(mk.time)}</span>
+                      <input value={mk.label} onChange={e => setMarkers(prev => prev.map(x => (x.id === mk.id ? { ...x, label: e.target.value } : x)))} className="flex-1 min-w-0 bg-transparent text-[11px] font-bold text-zinc-100 outline-none" />
+                      <button onClick={() => seekAll(mk.time)} className="text-[9px] font-black text-zinc-400 hover:text-amber-200">▶</button>
+                      <button onClick={() => setMarkers(prev => prev.filter(x => x.id !== mk.id))} className="text-zinc-500 hover:text-red-300 text-xs">✕</button>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-2 rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Arrangement sections</span>
+                  <p className="text-[9px] text-zinc-500 leading-snug">Your own Intro/Verse/Chorus blocks over the grid. Click a section to jump there and loop it.</p>
+                  <button onClick={addSectionAtPlayhead} className="w-full py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[9px] font-black uppercase">＋ Section at bar {currentBar + 1} (4 bars)</button>
+                  {[...arrSections].sort((a, b) => a.startBar - b.startBar).map(sec => (
+                    <div key={sec.id} className="flex items-center gap-2 rounded-lg bg-black/30 border border-white/10 px-2 py-1.5">
+                      <input value={sec.label} onChange={e => setArrSections(prev => prev.map(x => (x.id === sec.id ? { ...x, label: e.target.value } : x)))} className="flex-1 min-w-0 bg-transparent text-[11px] font-black uppercase text-zinc-100 outline-none" />
+                      <label className="text-[8px] text-zinc-500">bar <input type="number" min="1" value={sec.startBar + 1} onChange={e => setArrSections(prev => prev.map(x => (x.id === sec.id ? { ...x, startBar: Math.max(0, (parseInt(e.target.value) || 1) - 1) } : x)))} className="w-11 bg-black/40 border border-white/10 rounded px-1 py-0.5 text-[10px] text-zinc-100 outline-none" /></label>
+                      <label className="text-[8px] text-zinc-500">len <input type="number" min="1" max="64" value={sec.bars} onChange={e => setArrSections(prev => prev.map(x => (x.id === sec.id ? { ...x, bars: Math.max(1, parseInt(e.target.value) || 4) } : x)))} className="w-11 bg-black/40 border border-white/10 rounded px-1 py-0.5 text-[10px] text-zinc-100 outline-none" /></label>
+                      <button onClick={() => jumpToSection(sec)} className="text-[9px] font-black text-amber-200" title="Jump + loop section">▶ Loop</button>
+                      <button onClick={() => setArrSections(prev => prev.filter(x => x.id !== sec.id))} className="text-zinc-500 hover:text-red-300 text-xs">✕</button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {panel === 'plugins' && (() => {
+              const target = targetWamInserts();
+              const targetName = selectedLane?.name || midiLanes.find(l => l.id === selectedMidiLaneId)?.name || null;
+              return (
+              <>
+                <div className="rounded-xl bg-amber-400/[0.06] border border-amber-400/25 p-3.5 space-y-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-200 block">Web plugins (WAM) — read this first</span>
+                  <p className="text-[10px] text-zinc-300 leading-relaxed">Native <b>VST / AU / AAX plugins cannot run in a browser</b> — they are desktop binaries. What CAN load here are <b>WAM (Web Audio Modules)</b>: web plugins loaded by URL into a track's insert chain. Loading a URL runs that site's code in this page — only add sources you trust. WAM inserts are <b>live-only</b>: they do not render into Bounce Mix.</p>
+                </div>
+                <div className="space-y-2 rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Add plugin by URL</span>
+                  <input value={wamName} onChange={e => setWamName(e.target.value)} placeholder="Plugin name (e.g. My Delay)" className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-[12px] text-zinc-100 outline-none focus:border-amber-400/50" />
+                  <input value={wamUrl} onChange={e => setWamUrl(e.target.value)} placeholder="https://…/plugin/index.js (WAM entry module)" className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-[11px] font-mono text-zinc-100 outline-none focus:border-amber-400/50" />
+                  <div className="flex gap-2">
+                    <button onClick={() => {
+                      if (!wamUrl.trim()) { showToast('Paste a WAM plugin URL first.'); return; }
+                      const entry: WamLibraryEntry = { id: `lib-${Date.now()}`, name: wamName.trim() || 'WAM Plugin', url: wamUrl.trim(), addedAt: Date.now() };
+                      const next = [entry, ...wamLibrary.filter(x => x.url !== entry.url)];
+                      setWamLibrary(next); saveWamLibrary(next);
+                      setWamName(''); setWamUrl('');
+                      showToast(`Saved to plugin library: ${entry.name}`);
+                    }} className="flex-1 py-2 rounded-lg bg-white/10 border border-white/10 text-[9px] font-black uppercase text-zinc-100">Save to library</button>
+                    <button onClick={() => { if (wamUrl.trim()) addWamToTrack(wamName.trim() || 'WAM Plugin', wamUrl); else showToast('Paste a WAM plugin URL first.'); }} className="flex-1 py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[9px] font-black uppercase">Load on {targetName || 'selected track'}</button>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Plugin library</span>
+                  {WAM_EXAMPLES.map(ex => (
+                    <div key={ex.url} className="rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="flex-1 min-w-0 text-[11px] font-bold text-zinc-100 truncate">{ex.name}</span>
+                        <button onClick={() => addWamToTrack(ex.name, ex.url)} className="px-2.5 py-1 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-100 text-[9px] font-black uppercase shrink-0">＋ Track</button>
+                      </div>
+                      <p className="text-[8px] text-zinc-500 leading-snug">{ex.note}</p>
+                    </div>
+                  ))}
+                  {wamLibrary.map(entry => (
+                    <div key={entry.id} className="flex items-center gap-2 rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2">
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-[11px] font-bold text-zinc-100 truncate">{entry.name}</span>
+                        <span className="block text-[8px] font-mono text-zinc-500 truncate">{entry.url}</span>
+                      </span>
+                      <button onClick={() => addWamToTrack(entry.name, entry.url)} className="px-2.5 py-1 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-100 text-[9px] font-black uppercase shrink-0">＋ Track</button>
+                      <button onClick={() => { const next = wamLibrary.filter(x => x.id !== entry.id); setWamLibrary(next); saveWamLibrary(next); }} className="text-zinc-500 hover:text-red-300 text-xs shrink-0" title="Remove from library">✕</button>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Inserts on {targetName || '— select a track —'}</span>
+                  {!target && <p className="text-[10px] text-zinc-500">Select an audio or Inst track, then add plugins to its chain (after the built-in effects).</p>}
+                  {target && target.inserts.length === 0 && <p className="text-[10px] text-zinc-500">No WAM inserts on this track yet.</p>}
+                  {target && target.inserts.map(ins => (
+                    <div key={ins.id} className="rounded-lg bg-black/30 border border-white/10 px-3 py-2 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => setTargetWamInserts(target.inserts.map(x => (x.id === ins.id ? { ...x, enabled: !x.enabled } : x)))}
+                          className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase border ${ins.enabled ? 'bg-amber-400/20 text-amber-100 border-amber-400/40' : 'bg-white/5 text-zinc-500 border-white/10'}`}
+                          title={ins.enabled ? 'Bypass plugin' : 'Enable plugin'}>{wamBusy === ins.id ? 'Loading…' : ins.enabled ? 'On' : 'Bypassed'}</button>
+                        <span className="flex-1 min-w-0 text-[11px] font-bold text-zinc-100 truncate">{ins.name}</span>
+                        <button onClick={() => setTargetWamInserts(target.inserts.filter(x => x.id !== ins.id))} className="text-zinc-500 hover:text-red-300 text-xs" title="Remove insert">✕</button>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <button onClick={() => void openWamGui(ins)} className="flex-1 py-1 rounded-md bg-white/10 text-[8px] font-black uppercase text-zinc-100">Open GUI</button>
+                        <button onClick={() => void saveWamPresetFor(ins)} className="flex-1 py-1 rounded-md bg-white/10 text-[8px] font-black uppercase text-zinc-100">Save preset</button>
+                      </div>
+                      {wamGuiFor === ins.id && (
+                        <div className="rounded-lg bg-white border border-white/20 p-2 overflow-auto max-h-[320px]">
+                          <div ref={wamGuiRef} />
+                          <button onClick={() => setWamGuiFor(null)} className="mt-1 text-[8px] font-black uppercase text-zinc-500">Close GUI</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {wamPresets.length > 0 && (
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Saved presets</span>
+                    {wamPresets.map(preset => (
+                      <div key={preset.id} className="flex items-center gap-2 rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2">
+                        <span className="flex-1 min-w-0 text-[10px] font-bold text-zinc-200 truncate">{preset.name}</span>
+                        <button onClick={() => void applyWamPreset(preset)} className="px-2.5 py-1 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-100 text-[9px] font-black uppercase shrink-0">Apply</button>
+                        <button onClick={() => { const next = wamPresets.filter(x => x.id !== preset.id); setWamPresets(next); saveWamPresets(next); }} className="text-zinc-500 hover:text-red-300 text-xs shrink-0">✕</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+              );
+            })()}
 
             {panel === 'project' && (
               <>
@@ -3255,16 +4188,35 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                 </div>
                 <div className="space-y-2 rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
                   <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Export audio</span>
-                  <button onClick={() => void bounceMix()} disabled={isBouncing} className="w-full py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[10px] font-black uppercase disabled:opacity-50">{isBouncing ? 'Bouncing…' : 'Bounce mix (WAV)'}</button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="text-[9px] font-bold text-zinc-400 uppercase">Format
+                      <select value={bounceFormat} onChange={e => setBounceFormat(e.target.value as BounceFormat)} className="mt-1 w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[10px] text-zinc-100 outline-none">
+                        {BOUNCE_FORMATS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-[9px] font-bold text-zinc-400 uppercase">Sample rate
+                      <select value={bounceRate} onChange={e => setBounceRate(parseInt(e.target.value))} className="mt-1 w-full bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 text-[10px] text-zinc-100 outline-none">
+                        <option value={44100}>44.1 kHz</option>
+                        <option value={48000}>48 kHz</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-2 text-[10px] text-zinc-300 cursor-pointer">
+                    <input type="checkbox" checked={bounceMono} onChange={e => setBounceMono(e.target.checked)} className="accent-[#d4af37] cursor-pointer" />
+                    Mono bounce (sum L+R)
+                  </label>
+                  <button onClick={() => void bounceMix()} disabled={isBouncing} className="w-full py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[10px] font-black uppercase disabled:opacity-50">{isBouncing ? 'Bouncing…' : 'Bounce mix'}</button>
                   <button onClick={() => void exportAllStems()} disabled={isBouncing} className="w-full py-2 rounded-lg bg-white/10 border border-white/10 text-zinc-100 text-[10px] font-black uppercase disabled:opacity-50">Export all stems (one WAV per lane)</button>
                   {fxTarget && (
                     <button onClick={() => void bounceMix({ kind: fxTarget.kind, id: fxTarget.id, name: fxTarget.name })} disabled={isBouncing} className="w-full py-2 rounded-lg bg-white/10 border border-white/10 text-zinc-100 text-[10px] font-black uppercase disabled:opacity-50">Export selected stem — {fxTarget.name}</button>
                   )}
-                  <p className="text-[9px] text-zinc-500 leading-snug">Stems render each of your lanes alone with its pan, fades, effects and automation. Splitting a finished song into stems is not connected yet.</p>
+                  <p className="text-[9px] text-zinc-500 leading-snug">Stems render each of your lanes alone with its pan, fades, effects and automation, in the format above. No MP3 encoder is bundled — WAV 16-bit is the shareable one. WAM plugin inserts are live-only and do not render into bounces.</p>
+                  <button onClick={() => void splitSelectedStems()} disabled={splitBusy} className="w-full py-2 rounded-lg bg-white/10 border border-amber-400/30 text-amber-100 text-[10px] font-black uppercase disabled:opacity-50">{splitBusy ? 'Splitting…' : '✂ Split selected song into stems (approx)'}</button>
+                  <p className="text-[9px] text-zinc-500 leading-snug">Approximate split: Vocal-ish (center), Bass (low), Drums-ish (bright), Other (sides) — mid/side + filter math in your browser, not a trained model. Expect bleed; mute the original lane to hear the split.</p>
                 </div>
-                <div className="rounded-xl bg-red-500/[0.06] border border-red-400/20 p-3.5 space-y-1">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-red-300 block">Not connected yet — honest list</span>
-                  <p className="text-[10px] text-zinc-400 leading-relaxed">Flex time/pitch (pitch-preserving) · stem splitter · AI session players · loop/one-shot sample pack. Mic recording/takes/comp, MIDI capture, clip drag/trim/split, cycle, metronome/count-in, zoom and level meters are real. Recorded takes are session-only (bounce/export to keep them).</p>
+                <div className="rounded-xl bg-amber-400/[0.06] border border-amber-400/20 p-3.5 space-y-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-200 block">Honest limits</span>
+                  <p className="text-[10px] text-zinc-400 leading-relaxed">Flex is granular (extreme moves warble) · stem split is spectral approximation with bleed · session players are rule-based generators, not a sampled band · loop pack is synthesized, no samples · WAM web plugins load by URL and are live-only in the bounce · native VST/AU cannot run in a browser. Recorded/uploaded lanes are session-only (bounce/export to keep them).</p>
                 </div>
               </>
             )}

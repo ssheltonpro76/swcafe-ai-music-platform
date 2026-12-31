@@ -216,6 +216,10 @@ export function exportMidiFile(notes: MidiNote[], bpm: number): Blob {
 /* Preview synth voice (original Web Audio design)                    */
 /* ------------------------------------------------------------------ */
 
+import { InstrumentVoice, VOICE_RECIPES } from './instruments';
+export type { InstrumentVoice };
+export { INSTRUMENT_LIBRARY, instrumentLabel } from './instruments';
+
 export interface SynthNoteOpts {
   /** MIDI note number. */
   midi: number;
@@ -224,6 +228,8 @@ export interface SynthNoteOpts {
   when?: number;
   /** Seconds; if omitted the note sustains until stop() is called. */
   duration?: number;
+  /** Voice character (all synthesized; no samples). Default 'synth'. */
+  instrument?: InstrumentVoice;
 }
 
 /**
@@ -237,32 +243,53 @@ export function playSynthNote(
   dest: AudioNode,
   opts: SynthNoteOpts,
 ): () => void {
-  const { midi, velocity = 90, when, duration } = opts;
+  const { midi, velocity = 90, when, duration, instrument = 'synth' } = opts;
   const t0 = when ?? ctx.currentTime;
   const freq = midiToFreq(midi);
   const vel = Math.max(0.05, Math.min(1, velocity / 127));
 
+  // Voice recipes live in instruments.ts (32 synthesized instruments).
+  const legacy: Record<string, InstrumentVoice> = { piano: 'grand-piano', guitar: 'acoustic-guitar', bass: 'electric-bass', synth: 'synth-lead' };
+  const voiceId = (legacy[instrument as string] || instrument) as InstrumentVoice;
+  const voice = VOICE_RECIPES[voiceId] || VOICE_RECIPES['grand-piano'];
+
   const osc1 = ctx.createOscillator();
-  osc1.type = 'sawtooth';
+  osc1.type = voice.type1;
   osc1.frequency.value = freq;
   const osc2 = ctx.createOscillator();
-  osc2.type = 'square';
-  osc2.frequency.value = freq;
-  osc2.detune.value = 7;
+  osc2.type = voice.type2;
+  osc2.frequency.value = freq * voice.mult2;
+  osc2.detune.value = voice.detune;
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.frequency.value = 900 + vel * 2200;
-  filter.Q.value = 1.1;
+  filter.frequency.value = voice.cutoffBase + vel * voice.cutoffVel;
+  filter.Q.value = voice.q;
+  const gain2 = ctx.createGain();
+  gain2.gain.value = voice.gain2;
+  // Vibrato LFO into both oscillators' detune.
+  let lfo: OscillatorNode | null = null;
+  if (voice.vibratoHz > 0 && voice.vibratoCents > 0) {
+    lfo = ctx.createOscillator();
+    lfo.frequency.value = voice.vibratoHz;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.setValueAtTime(0, t0);
+    lfoGain.gain.linearRampToValueAtTime(voice.vibratoCents, t0 + 0.35);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc1.detune);
+    lfoGain.connect(osc2.detune);
+    lfo.start(t0);
+  }
 
   const amp = ctx.createGain();
-  const peak = 0.22 * vel;
+  const peak = voice.peak * vel;
   amp.gain.setValueAtTime(0.0001, t0);
-  amp.gain.exponentialRampToValueAtTime(Math.max(0.001, peak), t0 + 0.012);
-  amp.gain.exponentialRampToValueAtTime(Math.max(0.001, peak * 0.55), t0 + 0.18);
+  amp.gain.exponentialRampToValueAtTime(Math.max(0.001, peak), t0 + voice.attack);
+  amp.gain.exponentialRampToValueAtTime(Math.max(0.001, peak * voice.decayTo), t0 + voice.attack + voice.decayTime);
 
   osc1.connect(filter);
-  osc2.connect(filter);
+  osc2.connect(gain2);
+  gain2.connect(filter);
   filter.connect(amp);
   amp.connect(dest);
   osc1.start(t0);
@@ -276,9 +303,10 @@ export function playSynthNote(
     try {
       amp.gain.cancelScheduledValues(rel);
       amp.gain.setValueAtTime(Math.max(0.0001, amp.gain.value), rel);
-      amp.gain.exponentialRampToValueAtTime(0.0001, rel + 0.22);
-      osc1.stop(rel + 0.3);
-      osc2.stop(rel + 0.3);
+      amp.gain.exponentialRampToValueAtTime(0.0001, rel + voice.release);
+      osc1.stop(rel + voice.release + 0.15);
+      osc2.stop(rel + voice.release + 0.15);
+      if (lfo) lfo.stop(rel + voice.release + 0.15);
     } catch { /* already stopped */ }
   };
   if (duration !== undefined) {
