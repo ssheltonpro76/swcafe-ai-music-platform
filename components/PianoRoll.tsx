@@ -20,9 +20,12 @@ interface Props {
   color: string;
   pxPerSec?: number;
   onPreviewNote?: (midi: number) => void;
+  bpm?: number;
+  beatsPerBar?: number;
+  playheadTime?: number;
 }
 
-const PianoRoll: React.FC<Props> = ({ notes, onChange, duration, color, pxPerSec = 46, onPreviewNote }) => {
+const PianoRoll: React.FC<Props> = ({ notes, onChange, duration, color, pxPerSec = 46, onPreviewNote, bpm = 101, beatsPerBar = 4, playheadTime = 0 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
@@ -128,7 +131,12 @@ const PianoRoll: React.FC<Props> = ({ notes, onChange, duration, color, pxPerSec
     <div className="flex flex-col min-h-0">
       <div className="flex items-center justify-between px-3 py-1.5">
         <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest">Piano roll — click grid to add a note · drag to move · drag right edge to resize · double-click to delete</span>
-        <span className="text-[9px] font-mono text-zinc-600">{notes.length} notes</span>
+        <span className="flex items-center gap-1">
+          <button onClick={() => { const beat = 60 / bpm; onChange(notes.map(n => { const start = Math.round(n.start / beat) * beat; return { ...n, start, end: start + (n.end - n.start) }; })); }} disabled={notes.length === 0} className="px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-[8px] font-black uppercase text-amber-200 disabled:opacity-40" title="Snap every note start to the nearest beat">Quantize 1/4</button>
+          <button onClick={() => onChange(notes.map(n => ({ ...n, pitch: Math.min(127, n.pitch + 12) })))} disabled={notes.length === 0} className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[8px] font-black uppercase text-zinc-300 disabled:opacity-40">+8ve</button>
+          <button onClick={() => onChange(notes.map(n => ({ ...n, pitch: Math.max(0, n.pitch - 12) })))} disabled={notes.length === 0} className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[8px] font-black uppercase text-zinc-300 disabled:opacity-40">−8ve</button>
+          <span className="text-[9px] font-mono text-zinc-500">{notes.length} notes · {bpm} BPM</span>
+        </span>
       </div>
       <div className="flex min-h-0">
         {/* Piano keys */}
@@ -158,6 +166,12 @@ const PianoRoll: React.FC<Props> = ({ notes, onChange, duration, color, pxPerSec
           onPointerDown={handleGridPointerDown}
         >
           <div className="relative" style={{ width, height }}>
+            {Array.from({ length: Math.ceil((duration || 30) / ((60 / bpm) * beatsPerBar)) + 1 }).map((_, i) => (
+              <div key={`bar-${i}`} className="absolute top-0 bottom-0 border-l border-amber-400/25 pointer-events-none" style={{ left: i * (60 / bpm) * beatsPerBar * pxPerSec }}>
+                <span className="absolute top-0.5 left-1 text-[8px] font-mono font-black text-amber-200/80">{i + 1}</span>
+              </div>
+            ))}
+            {playheadTime > 0 && <div className="absolute top-0 bottom-0 w-[1.5px] bg-amber-300 z-20 pointer-events-none shadow-[0_0_10px_rgba(212,175,55,.8)]" style={{ left: playheadTime * pxPerSec }} />}
             {/* Pitch rows */}
             {Array.from({ length: rows }).map((_, i) => {
               const pitch = high - i;
@@ -215,6 +229,11 @@ const PianoRoll: React.FC<Props> = ({ notes, onChange, duration, color, pxPerSec
           >
             Delete selected note
           </button>
+          {(() => { const sel = notes.find(n => n.id === selectedId); return sel ? (<>
+            <span className="text-[9px] font-black uppercase text-zinc-500">Velocity</span>
+            <input type="range" min="1" max="127" value={sel.velocity} onChange={e => onChange(notes.map(n => n.id === sel.id ? { ...n, velocity: parseInt(e.target.value) } : n))} className="w-28 accent-[#d4af37] cursor-pointer" />
+            <span className="text-[9px] font-mono text-zinc-400">{sel.velocity}</span>
+          </>) : null; })()}
           <span className="text-[9px] text-zinc-600">Tip: press Delete while a note is selected to remove it.</span>
         </div>
       )}
