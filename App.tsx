@@ -21,6 +21,7 @@ import LyricsChujaiView from './components/LyricsChujaiView';
 import SongLibraryView from './components/SongLibraryView';
 import UnifiedBrowserView from './components/UnifiedBrowserView';
 import SongListView from './components/SongListView';
+import CreateWorkspace from './components/CreateWorkspace';
 import SwCafeScenesView from './components/SwCafeScenesView';
 import ReplaceSectionView from './components/ReplaceSectionView';
 import { ProfileView } from './components/ProfileView';
@@ -28,7 +29,7 @@ import { CarPlayView } from './components/CarPlayView';
 import { VoicePersona, DEFAULT_PERSONAS } from './constants';
 
 const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState('home');
+  const [activeTab, setActiveTab] = useState('create');
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [personas, setPersonas] = useState<VoicePersona[]>([]);
   const [replaceContext, setReplaceContext] = useState<any>(null);
@@ -78,6 +79,17 @@ const App: React.FC = () => {
 
   const renderContent = () => {
     switch (activeTab) {
+      case 'create': return (
+        <CreateWorkspace
+          onNavigate={setActiveTab}
+          onPlay={handlePlay}
+          onOpenVoice={() => setIsVoiceModalOpen(true)}
+          onCreate={(data) => {
+            setCreatorInitialData(data);
+            setActiveTab('song-creator');
+          }}
+        />
+      );
       case 'home': return <HomeView onOpenVoice={() => setIsVoiceModalOpen(true)} onNavigate={setActiveTab} />;
       case 'explore': return <HomeView onOpenVoice={() => setIsVoiceModalOpen(true)} onNavigate={setActiveTab} />;
       case 'profile': return <ProfileView onPlay={handlePlay} onNavigate={setActiveTab} />;
@@ -119,7 +131,7 @@ const App: React.FC = () => {
             <h2 className="text-xl font-semibold tracking-tight text-white font-sans flex items-center gap-2">
               <span>🔔</span> Station Notifications
             </h2>
-            <span className="text-[9px] bg-orange-500/10 text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded-full font-bold font-mono">3 Alerts</span>
+            <span className="text-[9px] bg-amber-500/10 text-amber-300 border border-amber-500/20 px-2 py-0.5 rounded-full font-bold font-mono">3 Alerts</span>
           </div>
           <div className="space-y-4">
             <div className="p-4 bg-[#1a1a1e] rounded-2xl border border-white/5">
@@ -166,25 +178,46 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen bg-[#0a0a0b] text-white overflow-hidden font-['Inter']">
+    <div className="flex h-screen bg-[#0a0906] text-white overflow-hidden font-['Inter']">
       <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} onOpenVoice={() => setIsVoiceModalOpen(true)} />
-      
+
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="h-16 flex items-center justify-between px-8 bg-[#0a0a0b]/80 backdrop-blur-md border-b border-white/5 z-10">
-          <div className="flex items-center gap-4">
-            <h2 className="text-sm font-semibold tracking-wide text-zinc-500">
-              {activeTab === 'home' ? 'Discover' : activeTab.replace('-', ' ').toUpperCase()}
-            </h2>
-          </div>
-          <div className="flex items-center gap-4">
-            <button className="bg-white/5 hover:bg-white/10 border border-white/5 px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-300 transition-all">
-              Enterprise v4
-            </button>
-            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-orange-500 to-red-600 shadow-[0_0_15px_rgba(249,115,22,0.3)]"></div>
+        <header className="h-14 flex items-center justify-between px-4 md:px-8 bg-[#0a0906]/85 backdrop-blur-md border-b border-amber-200/10 z-10 shrink-0">
+          <h2 className="font-['Oswald'] text-sm font-semibold tracking-[0.22em] uppercase text-amber-100/90">
+            {activeTab === 'create' ? 'Create' : activeTab === 'home' ? 'Discover' : activeTab.replace(/-/g, ' ')}
+          </h2>
+          <div className="flex items-center gap-3">
+            <span className="hidden sm:block text-[11px] font-bold text-amber-300 bg-amber-400/10 border border-amber-400/25 px-3 py-1.5 rounded-full">
+              250 credits
+            </span>
+            <button
+              onClick={() => setActiveTab('profile')}
+              className="w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-600 shadow-[0_0_15px_rgba(212,175,55,0.35)]"
+              title="Profile"
+            />
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto custom-scrollbar p-8 pb-32">
+        {/* Mobile nav — sidebar is hidden below md */}
+        <nav className="md:hidden flex gap-1.5 px-3 py-2 overflow-x-auto custom-scrollbar border-b border-amber-200/10 shrink-0">
+          {[
+            ['create', 'Create'], ['home', 'Home'], ['lyrics-studio', 'LyricsChujai'],
+            ['studio', 'Studio'], ['stem-splitter', 'Stems'], ['browser', 'Sounds'],
+            ['library', 'Library'],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+                activeTab === id ? 'bg-amber-400 text-black' : 'bg-white/5 text-zinc-300 border border-white/10'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        <main className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-6 pb-32">
           {renderContent()}
         </main>
       </div>

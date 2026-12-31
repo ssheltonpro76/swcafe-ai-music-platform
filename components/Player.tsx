@@ -167,7 +167,7 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
   const volPct = isMuted ? 0 : volume * 100;
 
   return (
-    <footer className="fixed bottom-0 left-0 right-0 h-20 bg-[#0a0a0b]/95 backdrop-blur-md border-t border-white/5 px-6 flex items-center justify-between z-50 shadow-2xl select-none text-zinc-200">
+    <footer className="fixed bottom-0 left-0 right-0 h-20 bg-[#0a0906]/95 backdrop-blur-md border-t border-amber-200/15 px-6 flex items-center justify-between z-50 shadow-2xl select-none text-zinc-200">
       {hint && (
         <div className="absolute -top-11 left-1/2 -translate-x-1/2 bg-[#1a1a1e] border border-white/10 text-zinc-200 text-xs font-medium px-4 py-2 rounded-full shadow-xl whitespace-nowrap">
           {hint}
@@ -186,7 +186,7 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
           </div>
         </div>
         <div className="min-w-0">
-          <h4 className="text-sm font-semibold tracking-tight truncate text-white hover:text-orange-400 cursor-pointer transition-colors">
+          <h4 className="text-sm font-semibold tracking-tight truncate text-white hover:text-amber-300 cursor-pointer transition-colors">
             {track.title}
           </h4>
           <p className="text-xs font-medium text-zinc-400 hover:text-zinc-300 cursor-pointer truncate mt-0.5">
@@ -198,7 +198,7 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
           className="ml-3 text-lg hover:scale-110 active:scale-90 transition-transform"
           title={isLiked ? 'Unlike' : 'Like'}
         >
-          {isLiked ? '❤️' : '🤍'}
+          {isLiked ? '💛' : '🤍'}
         </button>
       </div>
 
@@ -209,7 +209,7 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
           <button className="text-lg text-zinc-400 hover:text-white transition-colors" title="Previous">⏮</button>
           <button 
             onClick={togglePlay}
-            className="w-11 h-11 bg-white text-black rounded-full flex items-center justify-center hover:scale-105 transition-all active:scale-95 shadow-lg relative group overflow-hidden"
+            className="w-11 h-11 bg-gradient-to-br from-amber-300 to-yellow-600 text-black rounded-full flex items-center justify-center hover:scale-105 transition-all active:scale-95 shadow-lg relative group overflow-hidden"
             title={track.audioUrl ? (isPlaying ? 'Pause' : 'Play') : 'No audio loaded'}
           >
             <span className="text-sm font-black select-none -mr-0.5 z-10">
@@ -223,7 +223,7 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
           <span className="text-[10px] font-medium tracking-tight tabular-nums text-zinc-500">{fmtTime(currentTime)}</span>
           <div className="flex-1 h-1 bg-white/10 rounded-full cursor-pointer relative group" onClick={seek}>
             <div 
-              className="absolute top-0 left-0 bottom-0 bg-gradient-to-r from-orange-500 to-red-500 rounded-full"
+              className="absolute top-0 left-0 bottom-0 bg-gradient-to-r from-amber-500 to-yellow-500 rounded-full"
               style={{ width: `${pct}%`, transition: 'width 0.3s ease' }}
             ></div>
             <div 
@@ -259,7 +259,7 @@ const Player: React.FC<PlayerProps> = ({ track, onPlay }) => {
           </button>
           <div className="flex-1 h-1 bg-white/10 rounded-full cursor-pointer group relative" onClick={setVolumeFromBar}>
             <div 
-              className="h-full rounded-full bg-zinc-400 group-hover:bg-orange-500 transition-colors"
+              className="h-full rounded-full bg-zinc-400 group-hover:bg-amber-500 transition-colors"
               style={{ width: `${volPct}%` }}
             ></div>
             <div 
