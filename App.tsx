@@ -8,7 +8,6 @@ import MusicAI from './components/MusicAI';
 import VisionCafeView from './components/VisionCafeView';
 import RadioView from './components/RadioView';
 import VoiceModal from './components/VoiceModal';
-import SongCreatorView from './components/SongCreatorView';
 import AlbumCoverCreatorView from './components/AlbumCoverCreatorView';
 import VideoEditorView from './components/VideoEditorView';
 import StemSplitterView from './components/StemSplitterView';
@@ -17,11 +16,10 @@ import ChordWheelView from './components/ChordWheelView';
 import SongEditorView from './components/SongEditorView';
 import RemasterView from './components/RemasterView';
 import CoversView from './components/CoversView';
-import LyricsChujaiView from './components/LyricsChujaiView';
 import SongLibraryView from './components/SongLibraryView';
 import UnifiedBrowserView from './components/UnifiedBrowserView';
 import SongListView from './components/SongListView';
-import CreateWorkspace from './components/CreateWorkspace';
+import CreateWorkspace, { CreateSection } from './components/CreateWorkspace';
 import SwCafeScenesView from './components/SwCafeScenesView';
 import ReplaceSectionView from './components/ReplaceSectionView';
 import { ProfileView } from './components/ProfileView';
@@ -34,6 +32,15 @@ const App: React.FC = () => {
   const [personas, setPersonas] = useState<VoicePersona[]>([]);
   const [replaceContext, setReplaceContext] = useState<any>(null);
   const [creatorInitialData, setCreatorInitialData] = useState<any>(null);
+  const [createSection, setCreateSection] = useState<CreateSection>('song');
+
+  // Song Creator and LyricsChujai are sections of the one Create window
+  // now; legacy tab ids from other views land in the right section.
+  const navigate = (tab: string) => {
+    if (tab === 'song-creator') { setCreateSection('song'); setActiveTab('create'); }
+    else if (tab === 'lyrics-studio' || tab === 'lyrics-chujai') { setCreateSection('lyrics'); setActiveTab('create'); }
+    else setActiveTab(tab);
+  };
 
   const [currentTrack, setCurrentTrack] = useState<{
     title: string;
@@ -81,28 +88,19 @@ const App: React.FC = () => {
     switch (activeTab) {
       case 'create': return (
         <CreateWorkspace
-          onNavigate={setActiveTab}
+          onNavigate={navigate}
           onPlay={handlePlay}
           onOpenVoice={() => setIsVoiceModalOpen(true)}
-          onCreate={(data) => {
-            setCreatorInitialData(data);
-            setActiveTab('song-creator');
-          }}
+          initialData={creatorInitialData}
+          initialSection={createSection}
         />
       );
-      case 'home': return <HomeView onOpenVoice={() => setIsVoiceModalOpen(true)} onNavigate={setActiveTab} />;
-      case 'explore': return <HomeView onOpenVoice={() => setIsVoiceModalOpen(true)} onNavigate={setActiveTab} />;
-      case 'profile': return <ProfileView onPlay={handlePlay} onNavigate={setActiveTab} />;
+      case 'home': return <HomeView onOpenVoice={() => setIsVoiceModalOpen(true)} onNavigate={navigate} />;
+      case 'explore': return <HomeView onOpenVoice={() => setIsVoiceModalOpen(true)} onNavigate={navigate} />;
+      case 'profile': return <ProfileView onPlay={handlePlay} onNavigate={navigate} />;
       case 'carplay': return <CarPlayView onPlay={handlePlay} />;
       case 'studio': return <StudioView onOpenVoice={() => setIsVoiceModalOpen(true)} onPlay={handlePlay} />;
       case 'remaster': return <RemasterView />;
-      case 'song-creator': return (
-        <SongCreatorView 
-          initialData={creatorInitialData} 
-          onPlay={handlePlay} 
-          onOpenLyricStudio={() => setActiveTab('lyrics-studio')}
-        />
-      );
       case 'covers': return <CoversView />;
       case 'song-editor': return <SongEditorView />;
       case 'performance': return <PerformanceHubView />;
@@ -113,16 +111,6 @@ const App: React.FC = () => {
       case 'album-creator': return <AlbumCoverCreatorView />;
       case 'video-editor': return <VideoEditorView />;
       case 'stem-splitter': return <StemSplitterView />;
-      case 'lyrics-studio':
-      case 'lyrics-chujai': return (
-        <LyricsChujaiView 
-          onNavigate={setActiveTab} 
-          onSendToCreator={(data) => {
-            setCreatorInitialData(data);
-            setActiveTab('song-creator');
-          }}
-        />
-      );
       case 'song-list': return <SongListView />;
       case 'hooks': return <StemSplitterView />;
       case 'notifications': return (
@@ -149,7 +137,7 @@ const App: React.FC = () => {
           </div>
         </div>
       );
-      case 'browser': return <UnifiedBrowserView onPlay={handlePlay} onNavigate={setActiveTab} />;
+      case 'browser': return <UnifiedBrowserView onPlay={handlePlay} onNavigate={navigate} />;
       case 'library': return (
         <SongLibraryView 
           onReplaceSection={(song) => {
@@ -169,17 +157,17 @@ const App: React.FC = () => {
           onConfirm={(finalData) => {
             setCreatorInitialData(finalData);
             setReplaceContext(null);
-            setActiveTab('song-creator');
+            navigate('song-creator');
           }}
         />
       ) : null;
-      default: return <HomeView onOpenVoice={() => setIsVoiceModalOpen(true)} onNavigate={setActiveTab} />;
+      default: return <HomeView onOpenVoice={() => setIsVoiceModalOpen(true)} onNavigate={navigate} />;
     }
   };
 
   return (
     <div className="flex h-screen bg-[#0a0906] text-white overflow-hidden font-['Inter']">
-      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} onOpenVoice={() => setIsVoiceModalOpen(true)} />
+      <Sidebar activeTab={activeTab} setActiveTab={navigate} onOpenVoice={() => setIsVoiceModalOpen(true)} />
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <header className="h-14 flex items-center justify-between px-4 md:px-8 bg-[#0a0906]/85 backdrop-blur-md border-b border-amber-200/10 z-10 shrink-0">
@@ -201,13 +189,13 @@ const App: React.FC = () => {
         {/* Mobile nav — sidebar is hidden below md */}
         <nav className="md:hidden flex gap-1.5 px-3 py-2 overflow-x-auto custom-scrollbar border-b border-amber-200/10 shrink-0">
           {[
-            ['create', 'Create'], ['home', 'Home'], ['lyrics-studio', 'LyricsChujai'],
+            ['create', 'Create'], ['home', 'Home'],
             ['studio', 'Studio'], ['stem-splitter', 'Stems'], ['browser', 'Sounds'],
             ['library', 'Library'],
           ].map(([id, label]) => (
             <button
               key={id}
-              onClick={() => setActiveTab(id)}
+              onClick={() => navigate(id)}
               className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
                 activeTab === id ? 'bg-amber-400 text-black' : 'bg-white/5 text-zinc-300 border border-white/10'
               }`}

@@ -12,8 +12,6 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onOpenVoice 
     { id: 'create', label: 'Create', icon: '✨', badge: 'v5.5' },
     { id: 'home', label: 'Home', icon: '🏠' },
     { id: 'explore', label: 'Explore', icon: '🔍' },
-    { id: 'song-creator', label: 'Song Creator', icon: '🎵' },
-    { id: 'lyrics-studio', label: 'LyricsChujai', icon: '✍️', badge: 'AI' },
     { id: 'studio', label: 'Studio', icon: '🎹' },
     { id: 'stem-splitter', label: 'Stems', icon: '🎚️' },
     { id: 'library', label: 'Library', icon: '📁' },
