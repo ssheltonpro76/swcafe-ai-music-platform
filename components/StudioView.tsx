@@ -5,6 +5,7 @@ import { autoSaveSongToLibrary, getSavedSongsWithRecalled, SavedSong } from '../
 import PianoRoll from './PianoRoll';
 import { MidiNote, parseMidiFile, exportMidiFile, playSynthNote, midiName } from './midi';
 import { registerUploadedSound } from './unifiedBrowser';
+import { GUIDE_SECTIONS, SHORTCUTS, GLOSSARY, FAQ, DRUM_ROWS, DRUM_PRESETS, emptyPattern, playDrum, automationValueAt, DrumKind, DrumPattern, AutomationPoint } from './studioLearn';
 import {
   PluginInstance, PluginType, PLUGIN_DEFS, PLUGIN_ORDER,
   createPluginInstance, createEffectChain, fxKey, matchPluginsFromPrompt,
@@ -57,6 +58,8 @@ interface Lane {
   hidden: boolean;
   /** Per-lane effect plugins (insert chain after pan, before the master bus). */
   effects: PluginInstance[];
+  /** Volume automation points (seconds, 0..100); overrides fader when present. */
+  automation?: AutomationPoint[];
 }
 
 /** A MIDI lane: notes played through a simple synth preview voice. */
@@ -72,6 +75,7 @@ interface MidiLane {
   hidden: boolean;
   /** Per-lane effect plugins (same insert chain as audio lanes). */
   effects: PluginInstance[];
+  automation?: AutomationPoint[];
 }
 
 const defaultClipProps = (): Pick<Lane, 'pitch' | 'stretch' | 'loop' | 'reverse' | 'fadeIn' | 'fadeOut' | 'fadeCurve' | 'hidden' | 'effects'> => ({
@@ -119,6 +123,25 @@ const fmtTime = (s: number): string => {
   const sec = Math.floor(s % 60);
   return `${m}:${sec.toString().padStart(2, '0')}`;
 };
+
+/** Fader % (0..100, linear gain) to dBFS-style readout: 100% = 0 dB, 50% = -6 dB. */
+const volToDb = (v: number): string => (v <= 0 ? '-∞ dB' : `${(20 * Math.log10(v / 100)).toFixed(1)} dB`);
+/** dB scale marks with their fader-% positions (true to the linear fader law). */
+const DB_SCALE: { label: string; pct: number }[] = [
+  { label: '0', pct: 100 }, { label: '-3', pct: 71 }, { label: '-6', pct: 50 },
+  { label: '-12', pct: 25 }, { label: '-20', pct: 10 }, { label: '-∞', pct: 0 },
+];
+/** dB numbers alongside a vertical fader, aligned to fader travel. */
+const DbScale: React.FC<{ height: number }> = ({ height }) => (
+  <div className="relative w-6 shrink-0" style={{ height }} aria-hidden="true">
+    {DB_SCALE.map(m => (
+      <span key={m.label} className="absolute right-0 -translate-y-1/2 flex items-center gap-0.5" style={{ top: `${100 - m.pct}%` }}>
+        <span className={`font-mono text-[7px] leading-none ${m.label === '0' ? 'text-amber-200 font-bold' : 'text-zinc-500'}`}>{m.label}</span>
+        <span className="block w-1.5 h-px bg-zinc-500/70" />
+      </span>
+    ))}
+  </div>
+);
 
 const barBeat = (t: number, bpm: number, beatsPerBar: number): string => {
   const beatDur = 60 / bpm;
@@ -236,7 +259,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const [genStatus, setGenStatus] = useState('');
 
   // --- Inspector / lyrics ---
-  const [inspectorTab, setInspectorTab] = useState<'channel' | 'lyrics'>('channel');
+  const setInspectorTab = (_tab: 'channel') => { /* Channel only — no Lyrics tab in the Inspector (Stephen, Dec 30) */ };
   const [copilotAdvice, setCopilotAdvice] = useState<string | null>(null);
   const [isAskingCopilot, setIsAskingCopilot] = useState(false);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
@@ -279,6 +302,24 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const [chordOn, setChordOn] = useState(false);
   const [typingOctave, setTypingOctave] = useState(0);
   const [heldKeys, setHeldKeys] = useState<string[]>([]);
+  // --- Beginner guide / project / sequencer panels ---
+  const [panel, setPanel] = useState<'learn' | 'project' | 'sequencer' | null>(null);
+  const [guideDone, setGuideDone] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('swcafe-studio-guide-v1') || '{}'); } catch { return {}; } });
+  const [guideTab, setGuideTab] = useState<'steps' | 'shortcuts' | 'glossary' | 'faq'>('steps');
+  const [projectName, setProjectName] = useState('');
+  const [savedProjects, setSavedProjects] = useState<{ name: string; savedAt: number }[]>(() => { try { return (JSON.parse(localStorage.getItem('swcafe-studio-projects-v1') || '[]') as {name:string;savedAt:number}[]).map(x => ({ name: x.name, savedAt: x.savedAt })); } catch { return []; } });
+  const [pattern, setPattern] = useState<DrumPattern>(() => DRUM_PRESETS[0].pattern);
+  const [seqPlaying, setSeqPlaying] = useState(false);
+  const [seqStep, setSeqStep] = useState(-1);
+  const [seqVolume, setSeqVolume] = useState(85);
+  const [seqSync, setSeqSync] = useState(true);
+  const projectFileRef = useRef<HTMLInputElement | null>(null);
+  const seqRef = useRef<{ timer: ReturnType<typeof setInterval> | null; nextTime: number; step: number }>({ timer: null, nextTime: 0, step: 0 });
+  const patternRef = useRef(pattern); patternRef.current = pattern;
+  const bpmRef = useRef(bpm); bpmRef.current = bpm;
+  const qSwingRef = useRef(qSwing); qSwingRef.current = qSwing;
+  const seqVolumeRef = useRef(seqVolume); seqVolumeRef.current = seqVolume;
+  const seqSyncRef = useRef(seqSync); seqSyncRef.current = seqSync;
 
   // --- Audio graph refs (always current; avoids stale closures in element callbacks) ---
   const ctxRef = useRef<AudioContext | null>(null);
@@ -470,14 +511,16 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     lanesRef.current.forEach(lane => {
       const nodes = nodesRef.current.get(lane.id);
       if (!nodes) return;
-      const base = lane.muted ? 0 : (anySolo && !lane.solo ? 0 : lane.volume / 100);
+      const autoV = automationValueAt(lane.automation, currentTimeRef.current);
+      const base = lane.muted ? 0 : (anySolo && !lane.solo ? 0 : (autoV !== null ? autoV : lane.volume) / 100);
       nodes.gain.gain.setTargetAtTime(base * fadeFactor(lane, currentTimeRef.current), ctx.currentTime, 0.03);
       nodes.pan.pan.setTargetAtTime(lane.pan / 100, ctx.currentTime, 0.03);
     });
     midiLanesRef.current.forEach(lane => {
       const nodes = midiNodesRef.current.get(lane.id);
       if (!nodes) return;
-      const base = lane.muted ? 0 : (anySolo && !lane.solo ? 0 : lane.volume / 100);
+      const autoV = automationValueAt(lane.automation, currentTimeRef.current);
+      const base = lane.muted ? 0 : (anySolo && !lane.solo ? 0 : (autoV !== null ? autoV : lane.volume) / 100);
       nodes.gain.gain.setTargetAtTime(base, ctx.currentTime, 0.03);
       nodes.pan.pan.setTargetAtTime(lane.pan / 100, ctx.currentTime, 0.03);
     });
@@ -608,9 +651,11 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     isPlayingRef.current = true;
     setIsPlaying(true);
     startMidiScheduler();
+    if (seqSyncRef.current) startSequencer();
   };
 
   const pauseAll = () => {
+    stopSequencer();
     stopMidiVoices();
     nodesRef.current.forEach(n => { try { n.el.pause(); } catch { /* noop */ } });
     isPlayingRef.current = false;
@@ -620,7 +665,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   const stopAll = () => { pauseAll(); seekAll(0); };
 
   const togglePlay = () => {
-    if (lanes.length === 0) { showToast('Load a song or generate one first.'); return; }
+    if (lanes.length === 0 && midiLanes.length === 0 && !seqSync) { showToast('Load a song, add a track, or open the Step Sequencer first.'); return; }
     if (isPlaying) pauseAll(); else playAll();
   };
 
@@ -1145,6 +1190,251 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLaneId, selectedMidiLaneId]);
 
+  // --- Step sequencer: tempo-synced synthesized drums ---
+  const stopSequencer = () => {
+    if (seqRef.current.timer) { clearInterval(seqRef.current.timer); seqRef.current.timer = null; }
+    setSeqPlaying(false);
+    setSeqStep(-1);
+  };
+  const startSequencer = () => {
+    const ctx = ensureGraph();
+    if (!ctx || !masterGainRef.current) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+    if (seqRef.current.timer) return;
+    seqRef.current.step = 0;
+    seqRef.current.nextTime = ctx.currentTime + 0.06;
+    setSeqPlaying(true);
+    seqRef.current.timer = setInterval(() => {
+      const c = ctxRef.current; const master = masterGainRef.current;
+      if (!c || !master) return;
+      const stepDur = 60 / bpmRef.current / 4; // 16th notes
+      while (seqRef.current.nextTime < c.currentTime + 0.14) {
+        const step = seqRef.current.step;
+        const swing = step % 2 === 1 ? ((qSwingRef.current - 50) / 100) * stepDur : 0;
+        const when = seqRef.current.nextTime + swing;
+        (Object.keys(patternRef.current) as DrumKind[]).forEach(kind => {
+          if (patternRef.current[kind][step]) {
+            playDrum(c, master, kind, when, (seqVolumeRef.current / 100) * (step % 4 === 0 ? 1 : 0.85));
+          }
+        });
+        const delayMs = Math.max(0, (when - c.currentTime) * 1000);
+        window.setTimeout(() => setSeqStep(step), delayMs);
+        seqRef.current.nextTime += stepDur;
+        seqRef.current.step = (step + 1) % 16;
+      }
+    }, 27);
+  };
+  useEffect(() => () => { if (seqRef.current.timer) clearInterval(seqRef.current.timer); }, []);
+  const toggleStep = (kind: DrumKind, step: number) => {
+    setPattern(prev => ({ ...prev, [kind]: prev[kind].map((v, i) => (i === step ? !v : v)) }));
+    const ctx = ensureGraph();
+    if (ctx && masterGainRef.current && !pattern[kind][step]) {
+      if (ctx.state === 'suspended') void ctx.resume();
+      playDrum(ctx, masterGainRef.current, kind, ctx.currentTime, seqVolume / 100);
+    }
+  };
+  /** Render the pattern (4 bars) to a WAV lane that loops with the mix. */
+  const addPatternAsTrack = async () => {
+    try {
+      const stepDur = 60 / bpm / 4;
+      const bars = 4;
+      const dur = stepDur * 16 * bars + 0.4;
+      const off = new OfflineAudioContext(2, Math.ceil(dur * 44100), 44100);
+      const gain = off.createGain(); gain.gain.value = seqVolume / 100; gain.connect(off.destination);
+      for (let bar = 0; bar < bars; bar++) {
+        for (let step = 0; step < 16; step++) {
+          const swing = step % 2 === 1 ? ((qSwing - 50) / 100) * stepDur : 0;
+          const when = (bar * 16 + step) * stepDur + swing;
+          (Object.keys(pattern) as DrumKind[]).forEach(kind => {
+            if (pattern[kind][step]) playDrum(off, gain, kind, when, step % 4 === 0 ? 1 : 0.85);
+          });
+        }
+      }
+      const rendered = await off.startRendering();
+      const blob = encodeWav(rendered.getChannelData(0), rendered.getChannelData(1), 44100);
+      const url = URL.createObjectURL(blob);
+      const lane: Lane = {
+        id: `drums-${Date.now()}`, name: `Drums ${bpm} BPM`, color: '#e8c766', kind: 'upload',
+        audioUrl: url, volume: 85, pan: 0, muted: false, solo: false,
+        ...defaultClipProps(), loop: true,
+      };
+      setLanes(prev => [...prev, lane]);
+      setSelectedLaneId(lane.id);
+      void computePeaks(lane.id, url);
+      showToast(`Drum pattern added as a looping track at ${bpm} BPM.`);
+    } catch {
+      showToast('Could not render the drum pattern in this browser.');
+    }
+  };
+
+  // --- Project save / load / export / import (localStorage + JSON file) ---
+  const serializeProject = (name: string) => ({
+    app: 'swcafe-studio', version: 1, name, savedAt: Date.now(),
+    bpm, timeSignature, speed, masterVolume, loopOn, loopStart, loopEnd,
+    quantize, qSwing, snapOn, pattern, seqVolume, seqSync,
+    loadedSongId: loadedSong?.id || null, loadedSongTitle: loadedSong?.title || null,
+    genTitle, genStyle, genLyrics, genLength,
+    lanes: lanes.map(l => ({
+      ...l,
+      audioUrl: l.audioUrl.startsWith('blob:') ? null : l.audioUrl,
+      originalUrl: l.originalUrl && !l.originalUrl.startsWith('blob:') ? l.originalUrl : undefined,
+      missingFile: l.audioUrl.startsWith('blob:') ? l.name : undefined,
+    })),
+    midiLanes,
+  });
+  type SerializedProject = ReturnType<typeof serializeProject>;
+  const applyProject = (proj: SerializedProject) => {
+    pauseAll();
+    teardownGraph();
+    setBpm(proj.bpm || 120); setTimeSignature(proj.timeSignature || '4/4');
+    setSpeed(proj.speed || 1); setMasterVolume(proj.masterVolume ?? 80);
+    setLoopOn(!!proj.loopOn); setLoopStart(proj.loopStart || 0); setLoopEnd(proj.loopEnd || 0);
+    setQuantize(proj.quantize || 'Off'); setQSwing(proj.qSwing ?? 50); setSnapOn(proj.snapOn !== false);
+    if (proj.pattern) setPattern({ ...emptyPattern(), ...proj.pattern });
+    setSeqVolume(proj.seqVolume ?? 85); setSeqSync(proj.seqSync !== false);
+    setGenTitle(proj.genTitle || ''); setGenStyle(proj.genStyle || 'atmospheric, cinematic soul');
+    setGenLyrics(proj.genLyrics || '[Intro]\n[Verse]\n[Chorus]\n[Outro]'); setGenLength(proj.genLength || 30);
+    const song = proj.loadedSongId ? library.find(s2 => s2.id === proj.loadedSongId) || null : null;
+    setLoadedSong(song);
+    const restored = (proj.lanes || []).filter(l => l.audioUrl) as Lane[];
+    const missing = (proj.lanes || []).filter(l => !l.audioUrl).map(l => l.name);
+    setLanes(restored);
+    setMidiLanes(proj.midiLanes || []);
+    setSelectedLaneId(restored[0]?.id || null);
+    setSelectedMidiLaneId(null);
+    setCurrentTime(0); setDuration(0);
+    restored.forEach(l => void computePeaks(l.id, l.audioUrl));
+    setProjectName(proj.name || '');
+    showToast(missing.length > 0
+      ? `Project loaded. Re-add uploaded file lane(s): ${missing.join(', ')} (uploads are session-only).`
+      : `Project loaded: ${proj.name}`);
+  };
+  const readProjects = (): SerializedProject[] => {
+    try { return JSON.parse(localStorage.getItem('swcafe-studio-projects-v1') || '[]'); } catch { return []; }
+  };
+  const saveProject = () => {
+    const name = (projectName.trim() || loadedSong?.title || 'Untitled Project');
+    try {
+      const all = readProjects().filter(p2 => p2.name !== name);
+      all.unshift(serializeProject(name));
+      localStorage.setItem('swcafe-studio-projects-v1', JSON.stringify(all.slice(0, 30)));
+      setSavedProjects(all.map(p2 => ({ name: p2.name, savedAt: p2.savedAt })));
+      setProjectName(name);
+      showToast(`Project saved in this browser: ${name}`);
+    } catch {
+      showToast('Save failed — browser storage may be full. Export the project JSON instead.');
+    }
+  };
+  const loadProject = (name: string) => {
+    const proj = readProjects().find(p2 => p2.name === name);
+    if (proj) applyProject(proj);
+  };
+  const deleteProject = (name: string) => {
+    const all = readProjects().filter(p2 => p2.name !== name);
+    try { localStorage.setItem('swcafe-studio-projects-v1', JSON.stringify(all)); } catch { /* noop */ }
+    setSavedProjects(all.map(p2 => ({ name: p2.name, savedAt: p2.savedAt })));
+  };
+  const exportProjectJson = () => {
+    const name = (projectName.trim() || loadedSong?.title || 'swcafe-project');
+    const blob = new Blob([JSON.stringify(serializeProject(name), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${name.replace(/[^\w-]+/g, '_')}.swcafe.json`; a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    showToast('Project file exported — keep it with your bounce and stems.');
+  };
+  const importProjectJson = async (file: File) => {
+    try {
+      const proj = JSON.parse(await file.text()) as SerializedProject;
+      if (proj.app !== 'swcafe-studio') { showToast('That is not a SwCafe Studio project file.'); return; }
+      applyProject(proj);
+    } catch {
+      showToast('Could not read that project file.');
+    }
+  };
+  // Autosave session + restore once on mount.
+  const autosaveReadyRef = useRef(false);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('swcafe-studio-autosave-v1');
+      if (raw) {
+        const proj = JSON.parse(raw) as SerializedProject;
+        if ((proj.lanes && proj.lanes.some(l => l.audioUrl)) || (proj.midiLanes && proj.midiLanes.length > 0)) {
+          // Library may not be loaded yet; loadedSong resolves by title lane anyway.
+          window.setTimeout(() => applyProject(proj), 350);
+        }
+      }
+    } catch { /* fresh session */ }
+    autosaveReadyRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!autosaveReadyRef.current) return;
+    const t = window.setTimeout(() => {
+      try { localStorage.setItem('swcafe-studio-autosave-v1', JSON.stringify(serializeProject(projectName.trim() || loadedSong?.title || 'Autosave'))); } catch { /* storage full */ }
+    }, 900);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lanes, midiLanes, bpm, timeSignature, pattern, masterVolume, quantize, qSwing]);
+
+  // --- Beginner guide progress + one-tap actions ---
+  const toggleGuideStep = (id: string) => {
+    setGuideDone(prev => {
+      const next = { ...prev, [id]: !prev[id] };
+      try { localStorage.setItem('swcafe-studio-guide-v1', JSON.stringify(next)); } catch { /* session only */ }
+      return next;
+    });
+  };
+  const runGuideAction = (action?: string) => {
+    if (!action) return;
+    if (action === 'browser') { if (!leftOpen) toggleBrowser(); setPanel(null); }
+    else if (action === 'mixer') { if (!mixerOpen) toggleMixer(); setPanel(null); }
+    else if (action === 'inspector') { setInspectorOpen(true); setPanel(null); }
+    else if (action === 'add-inst') { addMidiTrack(); setPanel(null); }
+    else if (action === 'typing') { setTypingOn(true); setPanel(null); }
+    else if (action === 'loop') { if (!loopOn && duration) { setLoopStart(0); setLoopEnd(duration); } setLoopOn(!loopOn); }
+    else if (action === 'sequencer') setPanel('sequencer');
+    else if (action === 'project') setPanel('project');
+    else if (action === 'bounce') { setPanel(null); void bounceMix(); }
+  };
+  const exportAllStems = async () => {
+    const targets = [
+      ...lanesRef.current.map(l => ({ kind: 'audio' as const, id: l.id, name: l.name })),
+      ...midiLanesRef.current.filter(l => l.notes.length > 0).map(l => ({ kind: 'midi' as const, id: l.id, name: l.name })),
+    ];
+    if (targets.length === 0) { showToast('No lanes to export as stems.'); return; }
+    showToast(`Exporting ${targets.length} stem file(s) — allow multiple downloads if your browser asks.`);
+    for (const t of targets) {
+      // Sequential so each download lands cleanly.
+      // eslint-disable-next-line no-await-in-loop
+      await bounceMix(t);
+    }
+  };
+  // Space = play/pause (documented in the guide; ignore while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, lanes, midiLanes, seqSync]);
+  // Automation rides the fader while playing (also covers MIDI-only sessions).
+  useEffect(() => {
+    if (!isPlaying) return;
+    const t = setInterval(() => {
+      if (lanesRef.current.length === 0) {
+        currentTimeRef.current += 0.1;
+        setCurrentTime(currentTimeRef.current);
+      }
+      applyMix();
+    }, 100);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying]);
+
   // --- Export: real audio download + real mix bounce ---
   const downloadMaster = async () => {
     const master = lanes[0];
@@ -1184,13 +1474,15 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
   /** Bounce the live lane mix (levels, pan, mute/solo) to a single WAV file.
    *  Audio lanes are rendered from their buffers; MIDI lanes are rendered
    *  with the same simple synth preview voice used for live playback. */
-  const bounceMix = async () => {
-    if (lanes.length === 0 && midiLanes.length === 0) { showToast('No lanes to bounce.'); return; }
+  const bounceMix = async (stem?: { kind: 'audio' | 'midi'; id: string; name: string }) => {
+    const srcLanes = stem ? (stem.kind === 'audio' ? lanesRef.current.filter(l => l.id === stem.id) : []) : lanesRef.current;
+    const srcMidi = stem ? (stem.kind === 'midi' ? midiLanesRef.current.filter(l => l.id === stem.id) : []) : midiLanesRef.current;
+    if (srcLanes.length === 0 && srcMidi.length === 0) { showToast(stem ? 'That lane has nothing to export.' : 'No lanes to bounce.'); return; }
     setIsBouncing(true);
     try {
       const decodeCtx = new OfflineAudioContext(1, 1, 44100);
       const decoded: { buffer: AudioBuffer; lane: Lane }[] = [];
-      for (const lane of lanesRef.current) {
+      for (const lane of srcLanes) {
         const res = await fetch(lane.audioUrl);
         const arr = await res.arrayBuffer();
         const buffer = await decodeCtx.decodeAudioData(arr);
@@ -1198,7 +1490,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       }
       const sampleRate = decoded.length > 0 ? decoded[0].buffer.sampleRate : 44100;
       const audioDur = decoded.length > 0 ? Math.max(...decoded.map(d => d.buffer.duration)) : 0;
-      const midiDur = midiLanesRef.current.reduce((m, l) => Math.max(m, ...l.notes.map(n => n.end)), 0);
+      const midiDur = srcMidi.reduce((m, l) => Math.max(m, ...l.notes.map(n => n.end)), 0);
       const maxDur = Math.max(audioDur, midiDur, 1);
       const off = new OfflineAudioContext(2, Math.ceil(maxDur * sampleRate), sampleRate);
       const anySolo = lanesRef.current.some(l => l.solo) || midiLanesRef.current.some(l => l.solo);
@@ -1210,7 +1502,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         // Fades ARE rendered here with the clip's curve shape.
         const gain = off.createGain();
         const pan = off.createStereoPanner();
-        const effective = lane.muted ? 0 : (anySolo && !lane.solo ? 0 : lane.volume / 100);
+        const effective = stem ? lane.volume / 100 : (lane.muted ? 0 : (anySolo && !lane.solo ? 0 : lane.volume / 100));
         const baseGain = effective * (masterVolume / 100);
         gain.gain.value = baseGain;
         pan.pan.value = lane.pan / 100;
@@ -1244,18 +1536,31 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             gain.gain.linearRampToValueAtTime(0.0001, clipDur);
           }
         }
+        // Volume automation is rendered as gain ramps (absolute 0..100).
+        if (lane.automation && lane.automation.length > 0 && !(lane.muted && !stem)) {
+          const pts = [...lane.automation].sort((a, b) => a.t - b.t);
+          const gAt = (v: number) => Math.max(0.0001, (v / 100) * (masterVolume / 100));
+          gain.gain.cancelScheduledValues(0);
+          gain.gain.setValueAtTime(gAt(pts[0].v), 0);
+          pts.forEach(pt => gain.gain.linearRampToValueAtTime(gAt(pt.v), Math.min(pt.t, clipDur)));
+        }
         // Lane effects are rendered in the bounce too (same chain as live).
         const fx = createEffectChain(off, lane.effects);
         src.connect(gain); gain.connect(pan);
         pan.connect(fx.input); fx.output.connect(off.destination);
         src.start(0);
       });
-      midiLanesRef.current.forEach(lane => {
-        const audible = !lane.muted && (!anySolo || lane.solo);
+      srcMidi.forEach(lane => {
+        const audible = stem ? true : (!lane.muted && (!anySolo || lane.solo));
         if (!audible || lane.notes.length === 0) return;
         const gain = off.createGain();
         const pan = off.createStereoPanner();
         gain.gain.value = (lane.volume / 100) * (masterVolume / 100);
+        if (lane.automation && lane.automation.length > 0) {
+          const pts = [...lane.automation].sort((a, b) => a.t - b.t);
+          gain.gain.setValueAtTime(Math.max(0.0001, (pts[0].v / 100) * (masterVolume / 100)), 0);
+          pts.forEach(pt => gain.gain.linearRampToValueAtTime(Math.max(0.0001, (pt.v / 100) * (masterVolume / 100)), pt.t));
+        }
         pan.pan.value = lane.pan / 100;
         const fx = createEffectChain(off, lane.effects);
         gain.connect(pan);
@@ -1268,13 +1573,13 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
       const blob = encodeWav(rendered.getChannelData(0), rendered.getChannelData(1), sampleRate);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url; a.download = `${(loadedSong?.title || 'swcafe-mix').replace(/[^\w-]+/g, '_')}_mix.wav`;
+      a.href = url; a.download = stem ? `${stem.name.replace(/[^\w-]+/g, '_')}_stem.wav` : `${(loadedSong?.title || 'swcafe-mix').replace(/[^\w-]+/g, '_')}_mix.wav`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      showToast('Mix bounced to WAV (MIDI lanes rendered with the preview synth voice).');
+      showToast(stem ? `Stem exported: ${stem.name} (own lane only, automation included).` : 'Mix bounced to WAV (MIDI lanes rendered with the preview synth voice).');
     } catch {
-      showToast('Bounce needs decodable audio — downloading the master file instead.');
-      await downloadMaster();
+      if (stem) showToast('Stem export needs decodable audio for that lane.');
+      else { showToast('Bounce needs decodable audio — downloading the master file instead.'); await downloadMaster(); }
     } finally {
       setIsBouncing(false);
     }
@@ -1398,6 +1703,9 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         <button onClick={toggleBrowser} title="Navigate — show/hide Browser" className="hover:text-amber-200">Navigate</button>
         <button onClick={toggleMixer} title="Mix — collapse/expand mixer" className="hover:text-amber-200">Mix</button>
         <button onClick={() => setInspectorOpen(!inspectorOpen)} title="View — show/hide Inspector" className="hover:text-amber-200">View</button>
+        <button onClick={() => setPanel(panel === 'learn' ? null : 'learn')} title="Learn — beginner guide, shortcuts, glossary" className="hover:text-amber-200 font-bold text-amber-200/90">🎓 Learn</button>
+        <button onClick={() => setPanel(panel === 'sequencer' ? null : 'sequencer')} title="Step Sequencer — build a drum pattern" className="hover:text-amber-200 font-bold text-amber-200/90">🥁 Sequencer</button>
+        <button onClick={() => setPanel(panel === 'project' ? null : 'project')} title="Project — save, load, export, stems" className="hover:text-amber-200 font-bold text-amber-200/90">💾 Project</button>
         <span className="ml-auto text-[10px] text-zinc-500 truncate">{loadedSong ? loadedSong.title : 'Untitled — Tracks'}</span>
       </div>
       {/* CONTROL BAR — transport left, LCD dead-center like the picture */}
@@ -1691,21 +1999,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
 
         {/* INSPECTOR — left-center, Region Defaults / Track, like the picture */}
         {inspectorOpen && (<div className="w-[238px] border-r border-white/10 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
-          <div className="flex bg-white/[0.06] backdrop-blur-md p-1 m-3 mb-0 rounded-lg border border-white/5 shrink-0">
-            {(['channel', 'lyrics'] as const).map(tab => (
-              <button
-                key={tab}
-                onClick={() => setInspectorTab(tab)}
-                className={`flex-1 py-1.5 text-[10px] font-black uppercase tracking-wider rounded-md transition-all ${inspectorTab === tab ? 'bg-white/10 text-amber-300' : 'text-zinc-500 hover:text-zinc-300'}`}
-              >
-                {tab === 'channel' ? 'Channel' : 'Lyrics'}
-              </button>
-            ))}
-          </div>
+          <div className="m-3 mb-0 shrink-0"><span className="block text-center py-1.5 text-[10px] font-black uppercase tracking-wider rounded-md bg-white/10 text-amber-300">Channel</span></div>
 
           <div className="flex-1 overflow-y-auto p-3.5 space-y-4 custom-scrollbar">
-            {inspectorTab === 'channel' && (
-              <>
+            <>
                 <div className="space-y-2 bg-black/30 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5">
                   <span className="text-[10px] font-black text-zinc-300 uppercase tracking-widest block">Region Defaults: MIDI</span>
                   <label className="flex items-center justify-between text-[10px] text-zinc-400">Quantize
@@ -1713,7 +2010,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   </label>
                   <label className="flex items-center justify-between text-[10px] text-zinc-400">Q-Swing <span className="font-mono text-zinc-300">{qSwing} %</span></label>
                   <input type="range" min="0" max="100" value={qSwing} onChange={e=>setQSwing(parseInt(e.target.value))} className="w-full accent-[#d4af37] h-1 cursor-pointer" />
-                  <p className="text-[8px] text-zinc-600 leading-snug">Quantize sets ruler snap. Q-Swing is stored for the session only — swing is not applied to notes yet. Piano-roll Quantize 1/4 edits notes for real.</p>
+                  <p className="text-[8px] text-zinc-600 leading-snug">Quantize sets ruler snap. Q-Swing swings the Step Sequencer's off-beats for real; piano-roll notes are not swung yet. Piano-roll Quantize 1/4 edits notes for real.</p>
                   <div className="border-t border-white/5 pt-2 space-y-1.5">
                     <span className="text-[10px] font-black text-zinc-300 uppercase tracking-widest block">Track: {fxTarget?.name || '—'}</span>
                     <div className="flex items-center justify-between text-[10px] text-zinc-400"><span>Color</span><span className="flex gap-1">{LANE_COLORS.map(c=><button key={c} title="Set track color" onClick={()=>{if(selectedLane)updateLane(selectedLane.id,{color:c}); else if(selectedMidiLaneId)updateMidiLane(selectedMidiLaneId,{color:c});}} className="w-4 h-4 rounded" style={{background:c}} />)}</span></div>
@@ -1840,6 +2137,34 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   )}
                 </div>
 
+                {/* Volume automation — points ride the selected track's fader */}
+                <div className="space-y-2 bg-white/[0.05] backdrop-blur-xl border border-white/5 rounded-2xl p-3.5">
+                  <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest block">📈 Volume Automation{fxTarget ? ` — ${fxTarget.name}` : ''}</span>
+                  {!fxTarget ? <p className="text-[10px] text-zinc-500">Select a track, move the playhead, add points — Studio rides the fader between them, live and in the bounce.</p> : (() => {
+                    const pts = [...((fxTarget.kind === 'audio' ? selectedLane?.automation : midiLanes.find(l => l.id === fxTarget.id)?.automation) || [])].sort((a, b) => a.t - b.t);
+                    const setPts = (next: AutomationPoint[]) => { if (fxTarget.kind === 'audio') updateLane(fxTarget.id, { automation: next }); else updateMidiLane(fxTarget.id, { automation: next }); };
+                    const curVol = fxTarget.kind === 'audio' ? (selectedLane?.volume ?? 80) : (midiLanes.find(l => l.id === fxTarget.id)?.volume ?? 80);
+                    return (
+                      <>
+                        {pts.length === 0 && <p className="text-[10px] text-zinc-500 leading-snug">No points yet — the fader stays where you set it. Add a point at the playhead to start riding it.</p>}
+                        {pts.map((pt, i) => (
+                          <div key={`${pt.t}-${i}`} className="flex items-center gap-1.5">
+                            <span className="font-mono text-[9px] text-zinc-400 w-10 shrink-0">{fmtTime(pt.t)}</span>
+                            <input type="range" min="0" max="100" value={pt.v} onChange={e => setPts(pts.map((x, j) => (j === i ? { ...x, v: parseInt(e.target.value) } : x)))} className="flex-1 accent-[#d4af37] h-1 cursor-pointer" title="Automation volume at this point" />
+                            <span className="font-mono text-[9px] text-amber-200 w-8 text-right">{pt.v}%</span>
+                            <button onClick={() => setPts(pts.filter((_, j) => j !== i))} className="text-zinc-500 hover:text-red-300 text-[10px] px-0.5" title="Delete point">✕</button>
+                          </div>
+                        ))}
+                        <div className="flex gap-1.5">
+                          <button onClick={() => setPts([...pts.filter(x => Math.abs(x.t - currentTime) > 0.05), { t: Math.round(currentTime * 10) / 10, v: curVol }])} className="flex-1 py-1.5 rounded-lg bg-amber-400/15 border border-amber-400/30 text-amber-100 text-[9px] font-black uppercase">＋ Point @ {fmtTime(currentTime)}</button>
+                          {pts.length > 0 && <button onClick={() => setPts([])} className="px-2.5 py-1.5 rounded-lg bg-white/5 text-zinc-400 hover:text-red-300 text-[9px] font-black uppercase">Clear</button>}
+                        </div>
+                        {pts.length > 0 && <p className="text-[9px] text-zinc-600 leading-snug">Automation overrides the fader while points exist. Dip the bed under a vocal, lift the chorus.</p>}
+                      </>
+                    );
+                  })()}
+                </div>
+
                 <div className="space-y-2 bg-white/[0.05] backdrop-blur-xl border border-white/5 rounded-2xl p-3.5">
                   <span className="text-[10px] font-black text-[#d4af37] uppercase tracking-wider block">🎹 Copilot Signal Assist</span>
                   <button onClick={() => void handleCopilot()} disabled={isAskingCopilot || !selectedLane} className="w-full py-2 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-100 border border-white/5 text-[9px] font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 disabled:opacity-40">
@@ -1852,61 +2177,18 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                   <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest block">Session notes</span>
                   <p className="text-[10px] text-zinc-500 leading-relaxed">BPM and time signature set the bar grid only — they do not retime audio. Speed (0.5×/1×/2×) changes real playback rate. Clip pitch and timestretch are also rate-based: they move tempo and pitch together, since there is no pitch-preserving timestretch engine yet. MIDI lanes play a simple synth preview voice, not a sampled instrument. Lane effects (chorus, auto-pan, delay, reverb) are real Web Audio inserts — live on the lane and included in Bounce Mix. The Plugin Builder matches your words to presets from that library; it does not generate new DSP, and pitch effects are not available.</p>
                 </div>
-              </>
-            )}
-
-            {inspectorTab === 'channel' && (
+            </>
+            {(
               <div className="grid grid-cols-2 gap-2">
                 {[{label: fxTarget?.name || 'Inst', vol: selectedLane?.volume ?? midiLanes.find(l=>l.id===selectedMidiLaneId)?.volume ?? 0, set: (v:number)=>{ if(selectedLane) updateLane(selectedLane.id,{volume:v}); else if(selectedMidiLaneId) updateMidiLane(selectedMidiLaneId,{volume:v}); }},
                   {label: 'Stereo Out', vol: masterVolume, set: (v:number)=>setMasterVolume(v)}].map(strip => (
                   <div key={strip.label} className="rounded-md border border-white/10 bg-black/40 px-2 py-2 flex flex-col items-center gap-1">
                     <span className="text-[9px] font-bold text-zinc-300 truncate w-full text-center">{strip.label}</span>
                     <span className="text-[8px] text-zinc-500">Group</span><span className="text-[8px] font-bold text-amber-300">Read</span>
-                    <div className="h-[110px] flex items-center justify-center"><input type="range" min="0" max="100" value={strip.vol} onChange={e=>strip.set(parseInt(e.target.value))} className="w-[110px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${strip.label} fader`} /></div>
-                    <span className="text-[9px] font-mono text-zinc-400">{strip.vol}%</span>
+                    <div className="h-[110px] flex items-center justify-center gap-0.5"><DbScale height={110} /><input type="range" min="0" max="100" value={strip.vol} onChange={e=>strip.set(parseInt(e.target.value))} className="w-[110px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${strip.label} fader — ${volToDb(strip.vol)}`} /></div>
+                    <span className="text-[9px] font-mono text-amber-100">{volToDb(strip.vol)} <span className="text-zinc-500">· {strip.vol}%</span></span>
                   </div>))}
               </div>
-            )}
-            {inspectorTab === 'lyrics' && (
-              <>
-                {!loadedSong && <p className="text-[11px] text-zinc-500">Load a song to see its lyrics synced to sections.</p>}
-                {loadedSong && sections.map(sec => {
-                  const isActive = activeSection?.id === sec.id;
-                  const isEditing = editingSectionId === sec.id;
-                  return (
-                    <div key={sec.id} className={`rounded-2xl border p-3 space-y-2 transition-all ${isActive ? 'bg-amber-400/10 border-amber-400/30' : 'bg-white/[0.05] backdrop-blur-xl border-white/5'}`}>
-                      <div className="flex items-center justify-between gap-2">
-                        <button onClick={() => seekAll(sec.start)} className="text-left flex-1 min-w-0">
-                          <span className={`block text-[10px] font-black uppercase tracking-wider truncate ${isActive ? 'text-amber-200' : 'text-zinc-300'}`}>{sec.label}</span>
-                          <span className="block text-[9px] font-mono text-zinc-500">{fmtTime(sec.start)} – {fmtTime(sec.end)} · approx.</span>
-                        </button>
-                        <button
-                          onClick={() => { setLoopStart(sec.start); setLoopEnd(sec.end); setLoopOn(true); }}
-                          className="shrink-0 px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/5 text-[8px] font-black uppercase text-zinc-400 hover:text-white transition-colors"
-                          title="Loop this section"
-                        >
-                          Loop
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-zinc-400 leading-relaxed whitespace-pre-wrap line-clamp-4">{sec.text}</p>
-                      {isEditing ? (
-                        <div className="space-y-2">
-                          <textarea value={editingSectionText} onChange={(e) => setEditingSectionText(e.target.value)} className="w-full h-24 bg-white/[0.045] backdrop-blur-xl border border-white/10 rounded-xl p-2.5 text-[11px] text-zinc-200 focus:outline-none focus:border-amber-400/40 resize-none" />
-                          <div className="flex gap-2">
-                            <button onClick={() => handleReplaceSectionAudio(sec)} disabled={isGenerating} className="flex-1 py-2 rounded-lg bg-gradient-to-r from-amber-200 via-[#d4af37] to-yellow-600 text-white text-[9px] font-black uppercase tracking-wider disabled:opacity-40 flex items-center justify-center gap-1">
-                              <Scissors size={10} /> Regenerate section audio
-                            </button>
-                            <button onClick={() => setEditingSectionId(null)} className="px-3 py-2 rounded-lg bg-white/5 text-[9px] font-black uppercase text-zinc-400">Cancel</button>
-                          </div>
-                          <p className="text-[9px] text-zinc-600 leading-snug">Regenerating creates a NEW full track with the revised lyrics as mood input — it does not surgically replace audio inside the current file.</p>
-                        </div>
-                      ) : (
-                        <button onClick={() => { setEditingSectionId(sec.id); setEditingSectionText(sec.text); }} className="text-[9px] font-black uppercase text-zinc-500 hover:text-amber-300 transition-colors">Edit section lyrics</button>
-                      )}
-                    </div>
-                  );
-                })}
-              </>
             )}
           </div>
         </div>)}
@@ -2354,11 +2636,11 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           <div className="flex gap-1.5 overflow-x-auto custom-scrollbar pb-1 flex-1 min-h-0 items-stretch">
             <div className="w-[76px] shrink-0 flex flex-col justify-between py-2 text-right text-[9px] text-zinc-500"><span>Setting</span><span>EQ</span><span>MIDI FX</span><span>Input</span><span>Audio FX</span><span>Sends</span><span>Output</span><span>Group</span><span>Automation</span><span>Track Icon</span><span>Pan</span><span>dB</span><span className="flex-1" /><span>Mute / Solo</span><span>Name</span></div>
             {lanes.map(lane => (
-              <div key={lane.id} onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }} className={`w-[84px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`}>
+              <div key={lane.id} onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }} className={`w-[96px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`}>
                 <span className="w-full h-4 rounded-sm bg-white/[0.07]" /><span className="w-full text-center text-[8px] font-bold rounded-sm bg-amber-400/25 text-amber-100 py-0.5">Audio In</span><span className="w-full h-4 rounded-sm bg-white/[0.05]" />
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
-                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center"><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader`} /></div>
-                <span className="text-[9px] font-mono text-zinc-400">{lane.volume}%</span>
+                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></div>
+                <span className="text-[9px] font-mono text-amber-100">{volToDb(lane.volume)} <span className="text-zinc-500">· {lane.volume}%</span></span>
                 <input type="range" min="-100" max="100" value={lane.pan} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { pan: parseInt(e.target.value) })} className="w-full accent-[#d4af37] cursor-pointer h-1" title="Pan" />
                 <span className="text-[8px] font-mono text-zinc-500">{lane.pan > 0 ? `R${lane.pan}` : lane.pan < 0 ? `L${Math.abs(lane.pan)}` : 'C'}</span>
                 <div className="flex gap-1 w-full">
@@ -2368,11 +2650,11 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               </div>
             ))}
             {midiLanes.map(lane => (
-              <div key={lane.id} onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }} onDoubleClick={() => setEditingMidiLaneId(lane.id)} className={`w-[84px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedMidiLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`} title="Double-click to open piano roll">
+              <div key={lane.id} onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }} onDoubleClick={() => setEditingMidiLaneId(lane.id)} className={`w-[96px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedMidiLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`} title="Double-click to open piano roll">
                 <span className="w-full h-4 rounded-sm bg-white/[0.07]" /><span className="w-full text-center text-[8px] font-bold rounded-sm bg-amber-400/25 text-amber-100 py-0.5">SwCafe Inst</span><span className="w-full h-4 rounded-sm bg-white/[0.05]" />
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
-                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center"><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader`} /></div>
-                <span className="text-[9px] font-mono text-zinc-400">{lane.volume}%</span>
+                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`${lane.name} fader — ${volToDb(lane.volume)}`} /></div>
+                <span className="text-[9px] font-mono text-amber-100">{volToDb(lane.volume)} <span className="text-zinc-500">· {lane.volume}%</span></span>
                 <input type="range" min="-100" max="100" value={lane.pan} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { pan: parseInt(e.target.value) })} className="w-full accent-[#d4af37] cursor-pointer h-1" title="Pan" />
                 <span className="text-[8px] font-mono text-zinc-500">{lane.pan > 0 ? `R${lane.pan}` : lane.pan < 0 ? `L${Math.abs(lane.pan)}` : 'C'}</span>
                 <div className="flex gap-1 w-full">
@@ -2381,11 +2663,11 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                 </div>
               </div>
             ))}
-            <div className="w-[84px] shrink-0 rounded-md border border-amber-400/40 bg-amber-400/[0.08] backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1">
+            <div className="w-[96px] shrink-0 rounded-md border border-amber-400/40 bg-amber-400/[0.08] backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1">
               <span className="text-[8px] font-black uppercase tracking-wider text-amber-200">Master</span>
               <span className="text-[10px] font-bold text-amber-100">Stereo Out</span>
-              <div className="flex-1 min-h-[90px] flex items-center justify-center"><input type="range" min="0" max="100" value={masterVolume} onChange={e => setMasterVolume(parseInt(e.target.value))} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer" title="Master fader" /></div>
-              <span className="text-[9px] font-mono text-zinc-300">{masterVolume}%</span>
+              <div className="flex-1 min-h-[90px] flex items-center justify-center gap-0.5"><DbScale height={170} /><input type="range" min="0" max="100" value={masterVolume} onChange={e => setMasterVolume(parseInt(e.target.value))} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer shrink-0" title={`Master fader — ${volToDb(masterVolume)}`} /></div>
+              <span className="text-[9px] font-mono text-amber-100">{volToDb(masterVolume)} <span className="text-zinc-500">· {masterVolume}%</span></span>
               <span className="text-[8px] text-zinc-500 text-center leading-tight">Bounce Mix exports this bus</span>
             </div>
             {lanes.length === 0 && midiLanes.length === 0 && <p className="text-[11px] text-zinc-500 self-center px-2">No tracks yet — load a song, add an audio lane, or add a MIDI track.</p>}
@@ -2396,6 +2678,179 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         </div>
       </div>
 
+      {/* LEARN / SEQUENCER / PROJECT drawer — overlays right, mirror layout untouched */}
+      {panel && (
+        <div className="absolute top-6 right-0 bottom-0 w-[min(460px,94vw)] z-50 bg-[#0d0c0a]/95 backdrop-blur-2xl border-l border-amber-400/25 shadow-2xl flex flex-col">
+          <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10 shrink-0">
+            <span className="text-[12px] font-black uppercase tracking-widest text-amber-200 flex-1">
+              {panel === 'learn' ? '🎓 Beginner Guide' : panel === 'sequencer' ? '🥁 Step Sequencer' : '💾 Project'}
+            </span>
+            {(['learn', 'sequencer', 'project'] as const).map(t => (
+              <button key={t} onClick={() => setPanel(t)} className={`px-2 py-1 rounded-full text-[9px] font-black uppercase border ${panel === t ? 'bg-amber-400/20 text-amber-100 border-amber-400/40' : 'bg-white/5 text-zinc-400 border-white/10 hover:text-zinc-200'}`}>{t}</button>
+            ))}
+            <button onClick={() => setPanel(null)} className="text-zinc-400 hover:text-white text-sm px-1" title="Close panel">✕</button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
+            {panel === 'learn' && (() => {
+              const allSteps = GUIDE_SECTIONS.flatMap(sec => sec.steps);
+              const doneCount = allSteps.filter(st => guideDone[st.id]).length;
+              return (
+                <>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-[10px] font-bold text-zinc-400"><span>Your progress — saved on this device</span><span className="font-mono text-amber-200">{doneCount}/{allSteps.length}</span></div>
+                    <div className="h-2 rounded-full bg-white/10 overflow-hidden"><div className="h-full bg-gradient-to-r from-amber-200 to-[#d4af37] transition-all" style={{ width: `${allSteps.length ? (doneCount / allSteps.length) * 100 : 0}%` }} /></div>
+                    <p className="text-[9px] text-zinc-500 leading-snug">Original SwCafe walkthrough of standard studio workflow, tied to the real controls in this Studio. Anything not connected yet is labeled — nothing is faked.</p>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {([['steps', 'Steps'], ['shortcuts', 'Shortcuts'], ['glossary', 'Glossary'], ['faq', 'FAQ']] as const).map(([t, label]) => (
+                      <button key={t} onClick={() => setGuideTab(t)} className={`flex-1 py-1.5 rounded-lg text-[9px] font-black uppercase border ${guideTab === t ? 'bg-amber-400/20 text-amber-100 border-amber-400/40' : 'bg-white/5 text-zinc-400 border-white/10'}`}>{label}</button>
+                    ))}
+                  </div>
+                  {guideTab === 'steps' && GUIDE_SECTIONS.map(sec => (
+                    <div key={sec.id} className="space-y-2">
+                      <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">{sec.title}</span>
+                      {sec.steps.map(st => (
+                        <div key={st.id} className={`rounded-xl border p-3 space-y-1.5 ${guideDone[st.id] ? 'bg-amber-400/[0.07] border-amber-400/25' : 'bg-white/[0.04] border-white/10'}`}>
+                          <label className="flex items-start gap-2 cursor-pointer">
+                            <input type="checkbox" checked={!!guideDone[st.id]} onChange={() => toggleGuideStep(st.id)} className="accent-[#d4af37] mt-0.5 cursor-pointer" />
+                            <span className={`text-[11px] font-bold flex-1 ${guideDone[st.id] ? 'text-zinc-400 line-through' : 'text-zinc-100'}`}>{st.label}</span>
+                            {st.notConnected && <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-red-500/15 border border-red-400/30 text-[8px] font-black uppercase text-red-300">Not connected</span>}
+                          </label>
+                          <p className="text-[10px] text-zinc-400 leading-relaxed pl-6">{st.hint}</p>
+                          {st.action && (
+                            <div className="pl-6"><button onClick={() => runGuideAction(st.action)} className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[9px] font-black uppercase">{st.actionLabel || 'Do it'}</button></div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                  {guideTab === 'shortcuts' && (
+                    <div className="space-y-1.5">
+                      {SHORTCUTS.map(sc => (
+                        <div key={sc.keys} className="flex gap-3 rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2">
+                          <span className="font-mono text-[10px] font-bold text-amber-200 w-[150px] shrink-0">{sc.keys}</span>
+                          <span className="text-[10px] text-zinc-300">{sc.what}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {guideTab === 'glossary' && (
+                    <div className="space-y-1.5">
+                      {GLOSSARY.map(g => (
+                        <div key={g.term} className="rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2">
+                          <span className="text-[11px] font-black text-amber-200">{g.term}</span>
+                          <p className="text-[10px] text-zinc-400 leading-snug">{g.meaning}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {guideTab === 'faq' && (
+                    <div className="space-y-2">
+                      {FAQ.map(f => (
+                        <div key={f.q} className="rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2.5 space-y-1">
+                          <span className="text-[11px] font-bold text-zinc-100 block">{f.q}</span>
+                          <p className="text-[10px] text-zinc-400 leading-relaxed">{f.a}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <button onClick={() => { setGuideDone({}); try { localStorage.removeItem('swcafe-studio-guide-v1'); } catch { /* noop */ } }} className="text-[9px] font-black uppercase text-zinc-500 hover:text-red-300">Reset guide progress</button>
+                </>
+              );
+            })()}
+
+            {panel === 'sequencer' && (
+              <>
+                <p className="text-[10px] text-zinc-400 leading-relaxed">Tap steps to build one bar of drums. It plays at the Studio BPM ({bpm}) with Q-Swing ({qSwing}%), synthesized live — no samples. “Add as track” renders 4 bars to a looping lane you can mix and bounce.</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {DRUM_PRESETS.map(pst => (
+                    <button key={pst.name} onClick={() => setPattern(pst.pattern)} className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-amber-400/15 border border-white/10 hover:border-amber-400/40 text-[9px] font-black uppercase text-zinc-200">{pst.name}</button>
+                  ))}
+                  <button onClick={() => setPattern(emptyPattern())} className="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[9px] font-black uppercase text-zinc-400 hover:text-red-300">Clear</button>
+                </div>
+                <div className="space-y-1">
+                  <div className="grid grid-cols-[64px_repeat(16,1fr)] gap-1 items-center">
+                    <span />
+                    {Array.from({ length: 16 }, (_, i) => (
+                      <span key={i} className={`text-center text-[8px] font-mono ${seqStep === i ? 'text-amber-200 font-black' : i % 4 === 0 ? 'text-zinc-300' : 'text-zinc-600'}`}>{i + 1}</span>
+                    ))}
+                  </div>
+                  {DRUM_ROWS.map(({ kind, label }) => (
+                    <div key={kind} className="grid grid-cols-[64px_repeat(16,1fr)] gap-1 items-center">
+                      <button onClick={() => { const ctx = ensureGraph(); if (ctx && masterGainRef.current) { if (ctx.state === 'suspended') void ctx.resume(); playDrum(ctx, masterGainRef.current, kind, ctx.currentTime, seqVolume / 100); } }} title={`Hear the ${label}`} className="text-left text-[10px] font-bold text-zinc-300 hover:text-amber-200 truncate">{label}</button>
+                      {pattern[kind].map((on, i) => (
+                        <button
+                          key={i}
+                          onClick={() => toggleStep(kind, i)}
+                          title={`${label} step ${i + 1}`}
+                          className={`h-7 rounded-md border transition-all ${on ? 'bg-gradient-to-b from-amber-200 to-[#d4af37] border-amber-300 shadow-[0_0_8px_rgba(212,175,55,.45)]' : i % 4 === 0 ? 'bg-white/[0.09] border-white/15 hover:bg-white/15' : 'bg-white/[0.04] border-white/10 hover:bg-white/10'} ${seqStep === i ? 'ring-1 ring-amber-200' : ''}`}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center gap-3">
+                  <button onClick={() => (seqPlaying ? stopSequencer() : startSequencer())} className="px-4 py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[10px] font-black uppercase flex items-center gap-1.5">
+                    {seqPlaying ? <Pause size={12} /> : <Play size={12} />} {seqPlaying ? 'Stop drums' : 'Play drums'}
+                  </button>
+                  <label className="flex items-center gap-2 text-[10px] text-zinc-400 flex-1">Volume
+                    <input type="range" min="0" max="100" value={seqVolume} onChange={e => setSeqVolume(parseInt(e.target.value))} className="flex-1 accent-[#d4af37] h-1 cursor-pointer" />
+                    <span className="font-mono text-zinc-300">{seqVolume}%</span>
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-[10px] text-zinc-300 cursor-pointer">
+                  <input type="checkbox" checked={seqSync} onChange={e => setSeqSync(e.target.checked)} className="accent-[#d4af37] cursor-pointer" />
+                  Sync with transport — drums start/stop with Studio Play
+                </label>
+                <button onClick={() => void addPatternAsTrack()} className="w-full py-2.5 rounded-lg bg-white/10 hover:bg-amber-400/20 border border-amber-400/30 text-amber-100 text-[10px] font-black uppercase">＋ Add as track (4-bar loop lane)</button>
+                <p className="text-[9px] text-zinc-600 leading-snug">Drums are synthesized in your browser (kick/snare/clap/hats/shaker/tom/rim). Session players (virtual bassist/pianist) are not connected yet — this sequencer plus the piano roll cover that ground.</p>
+              </>
+            )}
+
+            {panel === 'project' && (
+              <>
+                <div className="space-y-2 rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Save this session</span>
+                  <input value={projectName} onChange={e => setProjectName(e.target.value)} placeholder={loadedSong?.title || 'Project name'} className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-[12px] text-zinc-100 outline-none focus:border-amber-400/50" />
+                  <div className="flex gap-2">
+                    <button onClick={saveProject} className="flex-1 py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[10px] font-black uppercase">Save project</button>
+                    <button onClick={exportProjectJson} className="flex-1 py-2 rounded-lg bg-white/10 border border-white/10 text-zinc-100 text-[10px] font-black uppercase">Export file</button>
+                    <button onClick={() => projectFileRef.current?.click()} className="flex-1 py-2 rounded-lg bg-white/10 border border-white/10 text-zinc-100 text-[10px] font-black uppercase">Import file</button>
+                  </div>
+                  <input ref={projectFileRef} type="file" accept=".json,application/json" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importProjectJson(f); }} />
+                  <p className="text-[9px] text-zinc-500 leading-snug">Saved in this browser + autosaved as you work. Tempo, tracks, MIDI, effects, automation and drum pattern are kept. Uploaded audio files are session-only — the project flags them so you can re-add the file.</p>
+                </div>
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Saved projects</span>
+                  {savedProjects.length === 0 && <p className="text-[10px] text-zinc-500">None yet — name this session and hit Save project.</p>}
+                  {savedProjects.map(sp => (
+                    <div key={sp.name} className="flex items-center gap-2 rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2">
+                      <span className="flex-1 min-w-0"><span className="block text-[11px] font-bold text-zinc-100 truncate">{sp.name}</span><span className="block text-[9px] text-zinc-500">{new Date(sp.savedAt).toLocaleString()}</span></span>
+                      <button onClick={() => loadProject(sp.name)} className="px-2.5 py-1 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-100 text-[9px] font-black uppercase">Load</button>
+                      <button onClick={() => deleteProject(sp.name)} className="px-2 py-1 rounded-md bg-white/5 text-zinc-400 hover:text-red-300 text-[9px] font-black uppercase">Delete</button>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-2 rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider block">Export audio</span>
+                  <button onClick={() => void bounceMix()} disabled={isBouncing} className="w-full py-2 rounded-lg bg-gradient-to-r from-amber-200 to-[#d4af37] text-black text-[10px] font-black uppercase disabled:opacity-50">{isBouncing ? 'Bouncing…' : 'Bounce mix (WAV)'}</button>
+                  <button onClick={() => void exportAllStems()} disabled={isBouncing} className="w-full py-2 rounded-lg bg-white/10 border border-white/10 text-zinc-100 text-[10px] font-black uppercase disabled:opacity-50">Export all stems (one WAV per lane)</button>
+                  {fxTarget && (
+                    <button onClick={() => void bounceMix({ kind: fxTarget.kind, id: fxTarget.id, name: fxTarget.name })} disabled={isBouncing} className="w-full py-2 rounded-lg bg-white/10 border border-white/10 text-zinc-100 text-[10px] font-black uppercase disabled:opacity-50">Export selected stem — {fxTarget.name}</button>
+                  )}
+                  <p className="text-[9px] text-zinc-500 leading-snug">Stems render each of your lanes alone with its pan, fades, effects and automation. Splitting a finished song into stems is not connected yet.</p>
+                </div>
+                <div className="rounded-xl bg-red-500/[0.06] border border-red-400/20 p-3.5 space-y-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-red-300 block">Not connected yet — honest list</span>
+                  <p className="text-[10px] text-zinc-400 leading-relaxed">Mic recording, takes & comping · clip trim/split/drag · Flex time/pitch · stem splitter · AI session players · loop/one-shot sample pack · level meters. Everything else in the guide is real and wired.</p>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       <style>{`
         .custom-scrollbar::-webkit-scrollbar { width: 5px; height: 6px; }
         .custom-scrollbar::-webkit-scrollbar-track { background: rgba(0,0,0,0.5); }
@@ -2403,7 +2858,12 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.16); }
         input[type=range] { -webkit-appearance: none; background: rgba(255,255,255,0.05); height: 4px; border-radius: 9999px; }
         input[type=range]:focus { outline: none; }
-        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 12px; width: 12px; border-radius: 9999px; background: #d4af37; cursor: ew-resize; box-shadow: 0 0 8px rgba(255, 94, 0, 0.5); }
+        /* Proper fader cap (Stephen: no little circle ball) — rectangular cap with center line */
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 18px; width: 10px; border-radius: 3px; border: 1px solid rgba(0,0,0,.65); background: linear-gradient(to bottom, #3a3a3e 0 42%, #f3d27a 42% 58%, #26262a 58% 100%); cursor: ew-resize; box-shadow: 0 2px 6px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.25); }
+        input[type=range]::-moz-range-thumb { height: 18px; width: 10px; border-radius: 3px; border: 1px solid rgba(0,0,0,.65); background: linear-gradient(to bottom, #3a3a3e 0 42%, #f3d27a 42% 58%, #26262a 58% 100%); cursor: ew-resize; box-shadow: 0 2px 6px rgba(0,0,0,.6); }
+        /* Mixer faders are rotated -90deg: cap ends up wide + short like a real console */
+        input[type=range].-rotate-90::-webkit-slider-thumb { height: 30px; width: 14px; border-radius: 3px; background: linear-gradient(to right, #3a3a3e 0 42%, #f3d27a 42% 58%, #26262a 58% 100%); cursor: ns-resize; }
+        input[type=range].-rotate-90::-moz-range-thumb { height: 30px; width: 14px; border-radius: 3px; background: linear-gradient(to right, #3a3a3e 0 42%, #f3d27a 42% 58%, #26262a 58% 100%); cursor: ns-resize; }
         .line-clamp-4 { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
       `}</style>
     </div>
