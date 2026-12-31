@@ -1366,11 +1366,12 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
     : null;
 
   const barDur = (60 / bpm) * beatsPerBar;
-  const totalBars = duration > 0 ? Math.max(1, Math.ceil(duration / barDur)) : 0;
-  const barStep = totalBars > 64 ? 8 : totalBars > 32 ? 4 : totalBars > 16 ? 2 : 1;
-  const barPct = duration > 0 ? (barDur / duration) * 100 : 100;
-  const beatPct = duration > 0 ? ((60 / bpm) / duration) * 100 : 100;
-  const gridBg = duration > 0 ? { backgroundImage: `repeating-linear-gradient(to right, rgba(212,175,55,.28) 0 1px, transparent 1px ${barPct}%), repeating-linear-gradient(to right, rgba(255,255,255,.06) 0 1px, transparent 1px ${beatPct}%)` } : undefined;
+  const totalBars = duration > 0 ? Math.max(1, Math.ceil(duration / barDur)) : 17;
+  const gridDur = duration > 0 ? duration : totalBars * barDur;
+  const barStep = totalBars > 64 ? 8 : totalBars > 32 ? 4 : totalBars > 20 ? 2 : 1;
+  const barPct = (barDur / gridDur) * 100;
+  const beatPct = ((60 / bpm) / gridDur) * 100;
+  const gridBg = { backgroundImage: `repeating-linear-gradient(to right, rgba(212,175,55,.28) 0 1px, transparent 1px ${barPct}%), repeating-linear-gradient(to right, rgba(255,255,255,.06) 0 1px, transparent 1px ${beatPct}%)` };
   const seekFromRuler = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!duration) return;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1388,8 +1389,19 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
         </div>
       )}
 
-      {/* CONTROL BAR — Logic-style transport */}
-      <div className="h-14 bg-white/[0.045] backdrop-blur-xl border-b border-white/5 flex items-center justify-between px-4 z-40 shrink-0 gap-3">
+      {/* MENU BAR — mirrors the picture's top strip, SwCafe's own actions */}
+      <div className="h-6 bg-black/70 backdrop-blur-xl border-b border-white/5 flex items-center gap-4 px-3 z-40 shrink-0 text-[11px] text-zinc-300">
+        <span className="font-black text-amber-200">☕ SwCafe Studio</span>
+        <button onClick={() => void bounceMix()} title="File — bounce the mix to WAV" className="hover:text-amber-200">File</button>
+        <button onClick={() => setTypingOn(!typingOn)} title="Edit — musical typing keyboard" className="hover:text-amber-200">Edit</button>
+        <button onClick={addMidiTrack} title="Track — add a new Inst (MIDI) track" className="hover:text-amber-200">Track</button>
+        <button onClick={toggleBrowser} title="Navigate — show/hide Browser" className="hover:text-amber-200">Navigate</button>
+        <button onClick={toggleMixer} title="Mix — collapse/expand mixer" className="hover:text-amber-200">Mix</button>
+        <button onClick={() => setInspectorOpen(!inspectorOpen)} title="View — show/hide Inspector" className="hover:text-amber-200">View</button>
+        <span className="ml-auto text-[10px] text-zinc-500 truncate">{loadedSong ? loadedSong.title : 'Untitled — Tracks'}</span>
+      </div>
+      {/* CONTROL BAR — transport left, LCD dead-center like the picture */}
+      <div className="h-[58px] relative bg-white/[0.045] backdrop-blur-xl border-b border-white/5 flex items-center justify-between px-4 z-40 shrink-0 gap-3">
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-sm font-extrabold tracking-[0.22em] text-white uppercase font-mono flex items-center gap-1.5 shrink-0">
             <span className="text-amber-300 text-base">☕</span> swcafe studio
@@ -1399,7 +1411,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2 shrink-0">
           <button onClick={stopAll} title="Stop / back to start" className="w-8 h-8 rounded-full hover:bg-white/10 text-zinc-300 flex items-center justify-center transition-colors">
             <RotateCcw size={14} />
           </button>
@@ -1432,8 +1444,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             <button key={label as string} onClick={fn as () => void} title={title as string} className={`hidden md:block px-2.5 py-1 rounded-full text-[9px] font-black uppercase border backdrop-blur-md transition-colors ${on ? 'bg-amber-400/15 text-amber-200 border-amber-400/30' : 'bg-white/[0.05] border-white/10 text-zinc-500 hover:text-zinc-200'}`}>{label as string}</button>
           ))}
           {/* LCD — timecode · bar/beat · tempo · signature, like Stephen's Logic shot */}
-          <div className="hidden sm:flex bg-black/60 backdrop-blur-xl rounded-xl border border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,.08),0_0_18px_rgba(212,175,55,.12)] py-1 px-3 items-center gap-3" title="Transport LCD: timecode, bar.beat, tempo, time signature">
-            <span className="text-[15px] leading-none font-mono text-amber-100 font-extrabold tabular-nums tracking-tight">{`01:${String(Math.floor(currentTime/60)).padStart(2,'0')}:${String(Math.floor(currentTime%60)).padStart(2,'0')}.${String(Math.floor((currentTime%1)*100)).padStart(2,'0')}`}</span>
+          <div className="hidden sm:flex bg-black/70 backdrop-blur-xl rounded-lg border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,.08),0_0_18px_rgba(212,175,55,.12)] py-1 px-3 items-center gap-3" title="Transport LCD: timecode, bar.beat, tempo, time signature">
+            <span className="text-[22px] leading-none font-mono text-zinc-100 font-extrabold tabular-nums tracking-tight">{`01:${String(Math.floor(currentTime/60)).padStart(2,'0')}:${String(Math.floor(currentTime%60)).padStart(2,'0')}.${String(Math.floor((currentTime%1)*100)).padStart(2,'0')}`}</span>
             <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{barBeat(currentTime, bpm, beatsPerBar)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest">bar.beat</span></span>
             <span className="text-[13px] leading-none font-mono text-amber-200 font-extrabold tabular-nums">{bpm.toFixed(4)}<span className="block text-[7px] text-zinc-600 uppercase tracking-widest font-sans">Keep Tempo</span></span>
             <span className="text-[13px] leading-none font-mono text-zinc-200 font-bold">{timeSignature}<span className="block text-[8px] text-zinc-500">/16</span></span>
@@ -1480,12 +1492,12 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             <span className="text-[9px] font-black uppercase tracking-[0.3em] text-amber-200" style={{writingMode:'vertical-rl'}}>Browser · Loops</span>
           </button>
         )}
-        {leftOpen && (<div className="w-[262px] border-r border-white/10 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-5 custom-scrollbar">
+        {leftOpen && (<div className="w-[27%] min-w-[300px] max-w-[520px] border-r border-white/10 bg-black/35 backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
+          <div className="flex-1 overflow-y-auto p-3 space-y-4 custom-scrollbar">
             <div className="space-y-2">
-              <div className="flex items-center justify-between"><button onClick={toggleBrowser} aria-expanded={true} title="Collapse Browser" className="flex items-center gap-1.5"><span className="text-amber-300 text-[10px]">▾</span><span className="text-[11px] font-black uppercase tracking-[0.2em] text-amber-100">Browser</span></button><span className="text-[8px] font-mono text-zinc-500">{library.length} items · Collapse</span></div>
+              <div className="flex items-center justify-between"><button onClick={toggleBrowser} aria-expanded={true} title="Collapse Browser" className="flex items-center gap-1.5"><span className="text-amber-300 text-[10px]">▾</span><span className="text-[12px] font-bold text-zinc-100">Browser</span></button><span className="text-[8px] font-mono text-zinc-500">{library.length} items · Collapse</span></div>
               <input type="search" value={browserSearch} onChange={e=>setBrowserSearch(e.target.value)} placeholder="🔍 Search" className="w-full bg-black/40 backdrop-blur-md border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-zinc-200 outline-none focus:border-amber-400/50" />
-              <div className="grid grid-cols-[104px_1fr] gap-2">
+              <div className="grid grid-cols-[158px_1fr] gap-2">
                 <div className="space-y-0.5">
                   {['All','Loops & One-Shots','Instruments','Effects','Plug-in Presets','Sound Library'].map(c=>(
                     <button key={c} onClick={()=>{setBrowserCat(c); if(c==='Instruments') addMidiTrack(); if(c==='Effects'||c==='Plug-in Presets'){setInspectorOpen(true); setInspectorTab('channel');}}} className={`w-full text-left px-2 py-1 rounded-md text-[10px] font-bold ${browserCat===c?'bg-amber-400/20 text-amber-100 border border-amber-400/30':'text-zinc-400 hover:bg-white/5 border border-transparent'}`}>{c}</button>
@@ -1565,6 +1577,7 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               <button onClick={onOpenVoice} className="w-full py-2 rounded-lg bg-white/[0.06] backdrop-blur-md hover:bg-white/10 border border-white/5 text-[10px] font-black uppercase tracking-wider text-amber-200 transition-colors">+ Voice</button>
             </div>
           </div>
+          <div className="h-9 border-t border-white/10 flex items-center justify-between px-3 shrink-0"><span className="text-[10px] text-zinc-400">Sorted by: <b className="text-zinc-200">Relevance</b><span className="block text-[9px] text-zinc-600">{library.length} items</span></span><button onClick={addMidiTrack} title="Add Inst track" className="w-6 h-6 rounded bg-white/10 hover:bg-amber-400/30 text-zinc-200">+</button></div>
         </div>
 
         )}
@@ -1676,429 +1689,8 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           </div>
         )}
 
-        {/* CENTER: TIMELINE */}
-        <div className="flex-1 bg-white/[0.045] backdrop-blur-xl flex flex-col min-w-0 overflow-hidden relative">
-          <div className="h-10 bg-white/[0.045] backdrop-blur-xl border-b border-white/5 flex items-center justify-between px-3.5 shrink-0 z-20">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black text-amber-200 uppercase tracking-widest font-mono">Song Grid</span>{duration > 0 && <span className="text-[9px] font-mono text-zinc-500">{totalBars} bars · {bpm} BPM · {timeSignature}{snapOn ? " · snap: beat" : ""}</span>}
-              {loadedSong && <span className="text-[10px] font-bold text-zinc-300 truncate max-w-[300px]">{loadedSong.title} · {loadedSong.genre}</span>}
-            </div>
-            <div className="flex items-center gap-2">
-              <input ref={fileInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) addUploadLane(f); }} />
-              <input ref={midiFileInputRef} type="file" accept=".mid,.midi,audio/midi" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importMidiFile(f); }} />
-              <button onClick={() => fileInputRef.current?.click()} className="h-7 px-2.5 bg-white/[0.06] backdrop-blur-md hover:bg-white/10 text-[10px] font-black uppercase tracking-wider text-zinc-300 rounded border border-white/5 flex items-center gap-1 transition-colors">
-                <Upload size={11} /> + Audio track
-              </button>
-              <button onClick={addMidiTrack} className="h-7 px-2.5 bg-amber-400/15 hover:bg-amber-400/25 text-[10px] font-black uppercase tracking-wider text-amber-200 rounded-full border border-amber-400/30 flex items-center gap-1 transition-colors" title="New empty MIDI track — opens the piano roll">
-                <Plus size={11} /> MIDI track
-              </button>
-              <button onClick={() => midiFileInputRef.current?.click()} title="Import a .mid file as a MIDI lane" className="h-7 px-2.5 bg-white/[0.06] backdrop-blur-md hover:bg-white/10 text-[10px] font-black uppercase tracking-wider text-zinc-300 rounded border border-white/5 flex items-center gap-1 transition-colors">
-                <Music size={11} /> Import MIDI
-              </button>
-              {(lanes.some(l => l.hidden) || midiLanes.some(l => l.hidden)) && (
-                <button
-                  onClick={() => {
-                    setLanes(prev => prev.map(l => (l.hidden ? { ...l, hidden: false } : l)));
-                    setMidiLanes(prev => prev.map(l => (l.hidden ? { ...l, hidden: false } : l)));
-                  }}
-                  title="Hidden lanes keep playing — click to show them again (or Shift-Alt-H)"
-                  className="h-7 px-2.5 bg-amber-400/10 hover:bg-amber-400/20 text-[10px] font-black uppercase tracking-wider text-amber-200 rounded border border-amber-400/25 flex items-center gap-1 transition-colors"
-                >
-                  <EyeOff size={11} /> {lanes.filter(l => l.hidden).length + midiLanes.filter(l => l.hidden).length} hidden
-                </button>
-              )}
-              {onPlay && loadedSong?.audioUrl && (
-                <button
-                  onClick={() => { pauseAll(); onPlay(loadedSong.title, 'MusicGen', `https://picsum.photos/seed/${loadedSong.coverId}/200/200`, loadedSong.audioUrl); }}
-                  className="h-7 px-2.5 bg-white/[0.06] backdrop-blur-md hover:bg-white/10 text-[10px] font-black uppercase tracking-wider text-zinc-300 rounded border border-white/5 flex items-center gap-1 transition-colors"
-                  title="Hand this track to the bottom player bar"
-                >
-                  <Send size={11} /> Bottom player
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Ruler — click to seek; loop band + playhead overlay */}
-          <div className="h-9 bg-white/[0.03] backdrop-blur-xl border-b border-white/5 flex relative shrink-0 select-none">
-            <div className="w-[168px] h-full border-r border-white/5 bg-white/[0.03] shrink-0 flex items-center px-3">
-              <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest font-mono">Tracks · bars</span>
-            </div>
-            <div className="flex-1 h-full relative cursor-pointer" onClick={seekFromRuler}>
-              <div className="absolute inset-0" style={gridBg} />
-              {duration > 0 && Array.from({ length: Math.floor((totalBars - 1) / barStep) + 1 }).map((_, i) => { const bar = i * barStep; return (
-                <div key={bar} className="absolute top-0 bottom-0 flex flex-col justify-center pl-1" style={{ left: `${(bar * barDur / duration) * 100}%` }}>
-                  <span className="text-[9px] font-mono text-amber-200/90 font-black">{bar + 1}</span>
-                  <span className="text-[7px] font-mono text-zinc-600">{fmtTime(bar * barDur)}</span>
-                </div> ); })}
-              {loopBand && (
-                <div className="absolute top-0 bottom-0 bg-amber-400/15 border-x border-amber-400/40 pointer-events-none" style={{ left: `${loopBand.left}%`, width: `${loopBand.width}%` }}>
-                  <span className="absolute top-0.5 left-1 text-[7px] font-black text-amber-300 uppercase tracking-widest">Loop</span>
-                </div>
-              )}
-              <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500 z-20 pointer-events-none shadow-[0_0_12px_rgba(239,68,68,0.7)]" style={{ left: `${playheadPct}%` }}>
-                <div className="w-2.5 h-2.5 bg-red-500 rounded-full -ml-[4.5px] -mt-0.5 border border-white/20 shadow-md"></div>
-              </div>
-            </div>
-          </div>
-
-          {/* Section strip — Suno-style structure overlaid on the timeline */}
-          <div className="h-9 bg-white/[0.03] border-b border-white/5 flex relative shrink-0 select-none">
-            <div className="w-[168px] h-full border-r border-white/5 bg-white/[0.03] shrink-0 flex items-center px-3">
-              <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest font-mono">Sections</span>
-            </div>
-            <div className="flex-1 h-full relative flex">
-              {duration > 0 && sections.map(sec => (
-                <button
-                  key={sec.id}
-                  onClick={() => seekAll(sec.start)}
-                  title={`Seek to ${sec.label} (${fmtTime(sec.start)}) — timing approximate`}
-                  className={`h-full border-r border-white/5 px-2 text-left truncate transition-colors ${activeSection?.id === sec.id ? 'bg-amber-400/20 text-amber-200' : 'text-zinc-400 hover:bg-white/5'}`}
-                  style={{ width: `${Math.max(6, ((sec.end - sec.start) / duration) * 100)}%` }}
-                >
-                  <span className="text-[9px] font-black uppercase tracking-wide truncate block">{sec.label}</span>
-                </button>
-              ))}
-              {duration === 0 && <span className="text-[9px] text-zinc-600 px-3 self-center">Load a song to see its sections here.</span>}
-            </div>
-          </div>
-
-          {/* Lanes */}
-          <div className="flex-1 overflow-y-auto custom-scrollbar relative">
-            {lanes.length === 0 && midiLanes.length === 0 && (
-              <div className="h-full flex flex-col items-center justify-center text-center gap-3 p-8">
-                <Music size={28} className="text-zinc-700" />
-                <p className="text-xs font-bold uppercase tracking-widest text-zinc-500">Studio empty</p>
-                <p className="text-[11px] text-zinc-600 max-w-sm leading-relaxed">Pick a song from the session list or generate one. Then add upload lanes to layer audio over it — every lane plays in sync through one mix bus.</p>
-              </div>
-            )}
-            {lanes.filter(l => !l.hidden).map(lane => {
-              const isSelected = selectedLaneId === lane.id;
-              const lanePeaks = peaks[lane.id] || seededPeaks(lane.id, 96);
-              const laneDur = laneDurations[lane.id] || duration || 30;
-              const fadeInPct = lane.fadeIn > 0 ? Math.min(50, (lane.fadeIn / laneDur) * 100) : 0;
-              const fadeOutPct = lane.fadeOut > 0 ? Math.min(50, (lane.fadeOut / laneDur) * 100) : 0;
-              return (
-                <div
-                  key={lane.id}
-                  onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }}
-                  onDoubleClick={() => { setSelectedLaneId(lane.id); setClipPanelOpen(true); }}
-                  onContextMenu={(e) => { e.preventDefault(); setSelectedLaneId(lane.id); setRenamingLaneId(lane.id); setRenameText(lane.name); }}
-                  className={`h-24 border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
-                  title="Double-click for Clip Settings · Right-click to rename"
-                >
-                  <div className={`w-[168px] h-full border-r border-white/5 flex flex-col justify-center px-3 gap-1 shrink-0 select-none ${isSelected ? 'bg-white/[0.06] backdrop-blur-md' : 'bg-white/[0.02]'}`}>
-                    <div className="flex items-center justify-between gap-1">
-                      {renamingLaneId === lane.id ? (
-                        <input
-                          autoFocus
-                          type="text"
-                          value={renameText}
-                          onChange={(e) => setRenameText(e.target.value)}
-                          onClick={(e) => e.stopPropagation()}
-                          onBlur={commitRename}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitRename();
-                            if (e.key === 'Escape') setRenamingLaneId(null);
-                          }}
-                          className="w-full bg-white/[0.045] backdrop-blur-xl border border-amber-400/40 rounded px-1.5 py-0.5 text-[10px] font-bold text-zinc-100 outline-none"
-                        />
-                      ) : (
-                        <span className="text-[10px] font-black truncate uppercase" style={{ color: lane.color }}>{lane.name}</span>
-                      )}
-                      {lane.kind === 'upload' && (
-                        <button
-                          onClick={(e) => { e.stopPropagation(); removeLane(lane.id); }}
-                          className="text-zinc-500 hover:text-red-400 transition-colors shrink-0"
-                          title="Remove lane"
-                        >
-                          <Trash2 size={11} />
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); updateLane(lane.id, { solo: !lane.solo }); }}
-                        className={`w-6 h-5 rounded text-[8px] font-black transition-colors ${lane.solo ? 'bg-yellow-500 text-black' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}
-                      >
-                        S
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); updateLane(lane.id, { muted: !lane.muted }); }}
-                        className={`w-6 h-5 rounded text-[8px] font-black transition-colors ${lane.muted ? 'bg-red-500 text-white' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}
-                      >
-                        M
-                      </button>
-                      <input
-                        type="range" min="0" max="100" value={lane.volume}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => updateLane(lane.id, { volume: parseInt(e.target.value) })}
-                        className="flex-1 accent-[#d4af37] h-1 cursor-pointer"
-                      />
-                      <span className="text-[8px] font-mono text-zinc-500 w-7 text-right">{lane.volume}%</span>
-                    </div>
-                    <div className="flex gap-1"><span className="text-[8px] font-mono text-zinc-600 self-center mr-1">M S R I</span><button disabled title="Record-arm: audio recording input is not connected yet" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed">R</button><button disabled title="Input monitoring: no live input is connected yet" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed">I</button></div>
-                  </div>
-                  <div className="flex-1 relative bg-black/25 overflow-hidden h-full" style={gridBg} data-lane-wave onClick={seekFromRuler}>
-                    <span className="absolute top-1 left-2 z-10 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/50 border border-white/10 backdrop-blur-md" style={{ color: lane.color }}>{lane.name} · audio clip</span>
-                    <div className="absolute inset-0 flex items-center px-3 gap-[1.5px]">
-                      {lanePeaks.map((p, i) => {
-                        const played = duration > 0 && (i / lanePeaks.length) * 100 <= playheadPct;
-                        return (
-                          <div
-                            key={i}
-                            className="flex-1 rounded-sm"
-                            style={{ height: `${Math.max(8, p * 52)}px`, backgroundColor: played ? lane.color : `${lane.color}55`, opacity: lane.muted ? 0.25 : 1 }}
-                          />
-                        );
-                      })}
-                    </div>
-                    <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500/80 pointer-events-none" style={{ left: `${playheadPct}%` }}></div>
-                    {/* Fade overlays + draggable curve handles */}
-                    {fadeInPct > 0 && (
-                      <div className="absolute top-0 bottom-0 left-0 bg-white/[0.06] border-r border-amber-300/50 pointer-events-none" style={{ width: `${fadeInPct}%` }}>
-                        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 40" preserveAspectRatio="none">
-                          <path d={fadePath(lane.fadeCurve, 'in')} fill="none" stroke="#fb923c" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-                        </svg>
-                      </div>
-                    )}
-                    {fadeOutPct > 0 && (
-                      <div className="absolute top-0 bottom-0 right-0 bg-white/[0.06] border-l border-amber-300/50 pointer-events-none" style={{ width: `${fadeOutPct}%` }}>
-                        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 40" preserveAspectRatio="none">
-                          <path d={fadePath(lane.fadeCurve, 'out')} fill="none" stroke="#fb923c" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-                        </svg>
-                      </div>
-                    )}
-                    {fadeInPct > 0 && (
-                      <div
-                        onPointerDown={startFadeDrag(lane, 'in')}
-                        onClick={(e) => e.stopPropagation()}
-                        className="absolute top-1 w-3 h-3 rounded-full bg-amber-300 border border-white/60 cursor-ew-resize z-10 shadow"
-                        style={{ left: `calc(${fadeInPct}% - 6px)` }}
-                        title={`Fade in ${lane.fadeIn.toFixed(1)}s (${lane.fadeCurve}) — drag to change length`}
-                      />
-                    )}
-                    {fadeOutPct > 0 && (
-                      <div
-                        onPointerDown={startFadeDrag(lane, 'out')}
-                        onClick={(e) => e.stopPropagation()}
-                        className="absolute top-1 w-3 h-3 rounded-full bg-amber-300 border border-white/60 cursor-ew-resize z-10 shadow"
-                        style={{ right: `calc(${fadeOutPct}% - 6px)` }}
-                        title={`Fade out ${lane.fadeOut.toFixed(1)}s (${lane.fadeCurve}) — drag to change length`}
-                      />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-            {/* MIDI LANES */}
-            {midiLanes.filter(l => !l.hidden).map(lane => {
-              const isSelected = selectedMidiLaneId === lane.id;
-              const pitches = lane.notes.map(n => n.pitch);
-              const low = pitches.length > 0 ? Math.min(...pitches) - 1 : 48;
-              const high = pitches.length > 0 ? Math.max(...pitches) + 1 : 71;
-              const laneLen = Math.max(duration || 30, ...lane.notes.map(n => n.end), 8);
-              return (
-                <div
-                  key={lane.id}
-                  onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }}
-                  onDoubleClick={() => setEditingMidiLaneId(lane.id)}
-                  className={`h-24 border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
-                  title="MIDI lane — double-click to open the piano roll"
-                >
-                  <div className={`w-[168px] h-full border-r border-white/5 flex flex-col justify-center px-3 gap-1 shrink-0 select-none ${isSelected ? 'bg-white/[0.06] backdrop-blur-md' : 'bg-white/[0.02]'}`}>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-black truncate uppercase" style={{ color: lane.color }}>🎹 {lane.name}</span>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); removeMidiLane(lane.id); }}
-                        className="text-zinc-500 hover:text-red-400 transition-colors shrink-0"
-                        title="Remove MIDI lane"
-                      >
-                        <Trash2 size={11} />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); updateMidiLane(lane.id, { solo: !lane.solo }); }}
-                        className={`w-6 h-5 rounded text-[8px] font-black transition-colors ${lane.solo ? 'bg-yellow-500 text-black' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}
-                      >
-                        S
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); updateMidiLane(lane.id, { muted: !lane.muted }); }}
-                        className={`w-6 h-5 rounded text-[8px] font-black transition-colors ${lane.muted ? 'bg-red-500 text-white' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}
-                      >
-                        M
-                      </button>
-                      <input
-                        type="range" min="0" max="100" value={lane.volume}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })}
-                        className="flex-1 accent-[#d4af37] h-1 cursor-pointer"
-                      />
-                      <span className="text-[8px] font-mono text-zinc-500 w-7 text-right">{lane.volume}%</span>
-                    </div>
-                    <div className="flex gap-1"><span className="text-[8px] font-mono text-zinc-600 self-center mr-1">M S R I</span><button disabled title="Record-arm: MIDI recording is not connected yet (controller plays live only)" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed">R</button><button disabled title="Input monitoring: connect a MIDI controller below to play live" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed">I</button></div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setEditingMidiLaneId(editingMidiLaneId === lane.id ? null : lane.id); }}
-                        className="flex-1 py-0.5 rounded text-[8px] font-black uppercase bg-white/10 hover:bg-white/15 text-zinc-300 transition-colors"
-                      >
-                        Piano roll
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); exportMidiLane(lane); }}
-                        className="flex-1 py-0.5 rounded text-[8px] font-black uppercase bg-white/10 hover:bg-white/15 text-zinc-300 transition-colors flex items-center justify-center gap-0.5"
-                        title="Download this lane as a .mid file"
-                      >
-                        <FileDown size={9} /> .mid
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex-1 relative bg-black/25 overflow-hidden h-full" style={gridBg} onClick={() => setEditingMidiLaneId(lane.id)}>
-                    <span className="absolute top-1 left-2 z-10 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/50 border border-white/10 backdrop-blur-md" style={{ color: lane.color }}>{lane.name} · MIDI clip · {lane.notes.length} notes</span>
-                    {lane.notes.map(note => (
-                      <div
-                        key={note.id}
-                        className="absolute rounded-[2px]"
-                        style={{
-                          left: `${(note.start / laneLen) * 100}%`,
-                          width: `${Math.max(0.6, ((note.end - note.start) / laneLen) * 100)}%`,
-                          top: `${((high - note.pitch) / (high - low + 1)) * 100}%`,
-                          height: `${100 / (high - low + 1)}%`,
-                          backgroundColor: lane.color,
-                          opacity: lane.muted ? 0.25 : 0.9,
-                        }}
-                        title={`${midiName(note.pitch)} · ${note.start.toFixed(2)}s`}
-                      />
-                    ))}
-                    <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500/80 pointer-events-none" style={{ left: `${playheadPct}%` }}></div>
-                    {lane.notes.length === 0 && <span className="absolute inset-0 flex items-center justify-center text-[9px] text-zinc-600">No notes — open the piano roll to add some.</span>}
-                  </div>
-                </div>
-              );
-            })}
-            {lanes.length > 0 && lanes.every(l => l.hidden) && midiLanes.every(l => l.hidden) && (
-              <div className="px-4 py-4 text-center">
-                <p className="text-[11px] text-zinc-500">All lanes are hidden — they keep playing in the mix. Press <span className="font-mono text-zinc-300">Shift-Alt-H</span> to show them again.</p>
-              </div>
-            )}
-            {/* MIDI CONTROLLER */}
-            <div className="px-4 py-3 border-t border-white/5 flex flex-wrap items-center gap-2">
-              <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest">MIDI controller</span>
-              {midiStatus === 'on' ? (
-                <span className="text-[10px] text-emerald-400 font-bold">Connected: {midiInputs.join(', ')}</span>
-              ) : midiStatus === 'connecting' ? (
-                <span className="text-[10px] text-zinc-400">Connecting…</span>
-              ) : midiStatus === 'unsupported' ? (
-                <span className="text-[10px] text-zinc-500">Web MIDI is not supported in this browser.</span>
-              ) : (
-                <button
-                  onClick={() => void connectMidiController()}
-                  className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-[9px] font-black uppercase text-zinc-300 transition-colors"
-                >
-                  Connect controller
-                </button>
-              )}
-              <span className="text-[9px] text-zinc-600 leading-snug">Plays the synth preview voice live. Recording from a controller is not supported yet.</span>
-            </div>
-            <p className="text-[9px] text-zinc-600 px-4 py-3 leading-relaxed">
-              Waveforms show real decoded peaks when the file can be read; otherwise a placeholder pattern is drawn. Section timings are proportional to the lyrics and approximate — the audio itself is the truth. MIDI lanes use a simple synth preview voice, not a sampled instrument.
-            </p>
-          </div>
-
-          {/* PIANO ROLL — edits the selected MIDI lane */}
-          {editingMidiLaneId && (() => {
-            const lane = midiLanes.find(l => l.id === editingMidiLaneId);
-            if (!lane) return null;
-            const laneMaxEnd = Math.max(0, ...lane.notes.map(n => n.end));
-            const prDuration = Math.max(duration || 0, laneMaxEnd, 8);
-            return (
-              <div className="border-t border-white/10 bg-white/[0.045] backdrop-blur-xl shrink-0 max-h-[46%] overflow-y-auto custom-scrollbar">
-                <div className="flex items-center justify-between px-3 py-2 border-b border-white/5 sticky top-0 bg-white/[0.045] backdrop-blur-xl z-10">
-                  <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">
-                    Piano roll — <span style={{ color: lane.color }}>{lane.name}</span>
-                    <span className="normal-case font-bold text-zinc-600 ml-2">MIDI edits are session-only (export .mid to keep them)</span>
-                  </span>
-                  <button onClick={() => setEditingMidiLaneId(null)} className="text-zinc-500 hover:text-white transition-colors" title="Close piano roll">
-                    <X size={13} />
-                  </button>
-                </div>
-                <PianoRoll
-                  notes={lane.notes}
-                  onChange={(notes) => updateMidiLane(lane.id, { notes })}
-                  duration={prDuration}
-                  color={lane.color}
-                  onPreviewNote={previewMidiNote}
-                  bpm={bpm}
-                  beatsPerBar={beatsPerBar}
-                  playheadTime={currentTime}
-                />
-              </div>
-            );
-          })()}
-
-          {/* MUSICAL TYPING STRIP */}
-          {typingOn && (
-            <div className="border-t border-white/10 bg-white/[0.045] backdrop-blur-xl shrink-0 px-3 py-2 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest">Musical typing</span>
-                <span className="text-[9px] font-mono text-zinc-400">Octave {typingOctave >= 0 ? '+' : ''}{typingOctave} (Z / X to shift) · base {midiName(60 + typingOctave * 12)}</span>
-                <button
-                  onClick={() => setArpOn(!arpOn)}
-                  className={`px-2 py-0.5 rounded text-[9px] font-black uppercase transition-colors ${arpOn ? 'bg-amber-400/20 text-amber-200 border border-amber-400/30' : 'bg-white/5 text-zinc-400 border border-white/5'}`}
-                >
-                  Arpeggiator {arpOn ? 'On' : 'Off'}
-                </button>
-                <button
-                  onClick={() => setChordOn(!chordOn)}
-                  className={`px-2 py-0.5 rounded text-[9px] font-black uppercase transition-colors ${chordOn ? 'bg-amber-400/20 text-amber-200 border border-amber-400/30' : 'bg-white/5 text-zinc-400 border border-white/5'}`}
-                >
-                  Chord mode {chordOn ? 'On' : 'Off'}
-                </button>
-                <span className="text-[9px] text-zinc-600">Hold keys to play — the typing keyboard is a simple synth preview voice, not a sampled instrument.</span>
-              </div>
-              <div className="flex gap-1 overflow-x-auto custom-scrollbar">
-                {TYPING_KEYS.map(k => {
-                  const offset = TYPING_MAP[k];
-                  const midi = 60 + typingOctave * 12 + offset;
-                  const isBlack = [1, 3, 6, 8, 10, 13].includes(offset % 12);
-                  const isHeld = heldKeys.includes(k);
-                  return (
-                    <button
-                      key={k}
-                      onPointerDown={() => { if (arpOn) { arpHeldRef.current.set(k, midi); startArpTimer(); } else { playTypingNote(k, midi); } setHeldKeys(prev => (prev.includes(k) ? prev : [...prev, k])); }}
-                      onPointerUp={() => {
-                        if (arpOn) { arpHeldRef.current.delete(k); } else {
-                          const stops = typingVoicesRef.current.get(k);
-                          stops?.forEach(s => { try { s(); } catch { /* noop */ } });
-                          typingVoicesRef.current.delete(k);
-                        }
-                        setHeldKeys(prev => prev.filter(x => x !== k));
-                      }}
-                      onPointerLeave={() => {
-                        if (arpOn) { arpHeldRef.current.delete(k); } else {
-                          const stops = typingVoicesRef.current.get(k);
-                          stops?.forEach(s => { try { s(); } catch { /* noop */ } });
-                          typingVoicesRef.current.delete(k);
-                        }
-                        setHeldKeys(prev => prev.filter(x => x !== k));
-                      }}
-                      className={`shrink-0 w-9 h-12 rounded-b-md border flex flex-col items-center justify-end pb-1 transition-colors ${isHeld ? 'bg-amber-400 border-amber-300' : isBlack ? 'bg-[#222226] border-black/40 text-zinc-400' : 'bg-[#e8e8e8] border-black/20 text-zinc-700'}`}
-                      title={`${midiName(midi)} — press "${k.toUpperCase()}"`}
-                    >
-                      <span className="text-[9px] font-black font-mono">{k.toUpperCase()}</span>
-                      <span className="text-[7px] font-mono opacity-70">{midiName(midi)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* RIGHT: INSPECTOR */}
-        {inspectorOpen && (<div className="w-[262px] border-l border-white/10 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
+        {/* INSPECTOR — left-center, Region Defaults / Track, like the picture */}
+        {inspectorOpen && (<div className="w-[238px] border-r border-white/10 bg-white/[0.045] backdrop-blur-xl flex flex-col shrink-0 min-h-0 z-30">
           <div className="flex bg-white/[0.06] backdrop-blur-md p-1 m-3 mb-0 rounded-lg border border-white/5 shrink-0">
             {(['channel', 'lyrics'] as const).map(tab => (
               <button
@@ -2263,6 +1855,18 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               </>
             )}
 
+            {inspectorTab === 'channel' && (
+              <div className="grid grid-cols-2 gap-2">
+                {[{label: fxTarget?.name || 'Inst', vol: selectedLane?.volume ?? midiLanes.find(l=>l.id===selectedMidiLaneId)?.volume ?? 0, set: (v:number)=>{ if(selectedLane) updateLane(selectedLane.id,{volume:v}); else if(selectedMidiLaneId) updateMidiLane(selectedMidiLaneId,{volume:v}); }},
+                  {label: 'Stereo Out', vol: masterVolume, set: (v:number)=>setMasterVolume(v)}].map(strip => (
+                  <div key={strip.label} className="rounded-md border border-white/10 bg-black/40 px-2 py-2 flex flex-col items-center gap-1">
+                    <span className="text-[9px] font-bold text-zinc-300 truncate w-full text-center">{strip.label}</span>
+                    <span className="text-[8px] text-zinc-500">Group</span><span className="text-[8px] font-bold text-amber-300">Read</span>
+                    <div className="h-[110px] flex items-center justify-center"><input type="range" min="0" max="100" value={strip.vol} onChange={e=>strip.set(parseInt(e.target.value))} className="w-[110px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${strip.label} fader`} /></div>
+                    <span className="text-[9px] font-mono text-zinc-400">{strip.vol}%</span>
+                  </div>))}
+              </div>
+            )}
             {inspectorTab === 'lyrics' && (
               <>
                 {!loadedSong && <p className="text-[11px] text-zinc-500">Load a song to see its lyrics synced to sections.</p>}
@@ -2306,24 +1910,454 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
             )}
           </div>
         </div>)}
-      </div>
+        {/* RIGHT COLUMN — tracks over mixer, like the picture */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        {/* CENTER: TIMELINE */}
+        <div className={`${mixerOpen ? 'h-[42%] shrink-0' : 'flex-1 min-h-0'} bg-black/25 backdrop-blur-xl flex flex-col min-w-0 overflow-hidden relative border-b border-white/10`}>
+          <div className="h-10 bg-white/[0.045] backdrop-blur-xl border-b border-white/5 flex items-center justify-between px-3.5 shrink-0 z-20">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black text-amber-200 uppercase tracking-widest font-mono">Song Grid</span>{duration > 0 && <span className="text-[9px] font-mono text-zinc-500">{totalBars} bars · {bpm} BPM · {timeSignature}{snapOn ? " · snap: beat" : ""}</span>}
+              {loadedSong && <span className="text-[10px] font-bold text-zinc-300 truncate max-w-[300px]">{loadedSong.title} · {loadedSong.genre}</span>}
+            </div>
+            <div className="flex items-center gap-2">
+              <input ref={fileInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) addUploadLane(f); }} />
+              <input ref={midiFileInputRef} type="file" accept=".mid,.midi,audio/midi" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importMidiFile(f); }} />
+              <button onClick={() => fileInputRef.current?.click()} className="h-7 px-2.5 bg-white/[0.06] backdrop-blur-md hover:bg-white/10 text-[10px] font-black uppercase tracking-wider text-zinc-300 rounded border border-white/5 flex items-center gap-1 transition-colors">
+                <Upload size={11} /> + Audio track
+              </button>
+              <button onClick={addMidiTrack} className="h-7 px-2.5 bg-amber-400/15 hover:bg-amber-400/25 text-[10px] font-black uppercase tracking-wider text-amber-200 rounded-full border border-amber-400/30 flex items-center gap-1 transition-colors" title="New empty MIDI track — opens the piano roll">
+                <Plus size={11} /> MIDI track
+              </button>
+              <button onClick={() => midiFileInputRef.current?.click()} title="Import a .mid file as a MIDI lane" className="h-7 px-2.5 bg-white/[0.06] backdrop-blur-md hover:bg-white/10 text-[10px] font-black uppercase tracking-wider text-zinc-300 rounded border border-white/5 flex items-center gap-1 transition-colors">
+                <Music size={11} /> Import MIDI
+              </button>
+              {(lanes.some(l => l.hidden) || midiLanes.some(l => l.hidden)) && (
+                <button
+                  onClick={() => {
+                    setLanes(prev => prev.map(l => (l.hidden ? { ...l, hidden: false } : l)));
+                    setMidiLanes(prev => prev.map(l => (l.hidden ? { ...l, hidden: false } : l)));
+                  }}
+                  title="Hidden lanes keep playing — click to show them again (or Shift-Alt-H)"
+                  className="h-7 px-2.5 bg-amber-400/10 hover:bg-amber-400/20 text-[10px] font-black uppercase tracking-wider text-amber-200 rounded border border-amber-400/25 flex items-center gap-1 transition-colors"
+                >
+                  <EyeOff size={11} /> {lanes.filter(l => l.hidden).length + midiLanes.filter(l => l.hidden).length} hidden
+                </button>
+              )}
+              {onPlay && loadedSong?.audioUrl && (
+                <button
+                  onClick={() => { pauseAll(); onPlay(loadedSong.title, 'MusicGen', `https://picsum.photos/seed/${loadedSong.coverId}/200/200`, loadedSong.audioUrl); }}
+                  className="h-7 px-2.5 bg-white/[0.06] backdrop-blur-md hover:bg-white/10 text-[10px] font-black uppercase tracking-wider text-zinc-300 rounded border border-white/5 flex items-center gap-1 transition-colors"
+                  title="Hand this track to the bottom player bar"
+                >
+                  <Send size={11} /> Bottom player
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Ruler — click to seek; loop band + playhead overlay */}
+          <div className="h-9 bg-white/[0.03] backdrop-blur-xl border-b border-white/5 flex relative shrink-0 select-none">
+            <div className="w-[292px] h-full border-r border-white/5 bg-white/[0.03] shrink-0 flex items-center px-3">
+              <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest font-mono">Tracks · bars</span>
+            </div>
+            <div className="flex-1 h-full relative cursor-pointer" onClick={seekFromRuler}>
+              <div className="absolute inset-0" style={gridBg} />
+              {Array.from({ length: Math.floor((totalBars - 1) / barStep) + 1 }).map((_, i) => { const bar = i * barStep; return (
+                <div key={bar} className="absolute top-0 bottom-0 flex flex-col justify-center pl-1" style={{ left: `${(bar * barDur / gridDur) * 100}%` }}>
+                  <span className="text-[9px] font-mono text-amber-200/90 font-black">{bar + 1}</span>
+                  <span className="text-[7px] font-mono text-zinc-600">{fmtTime(bar * barDur)}</span>
+                </div> ); })}
+              {loopBand && (
+                <div className="absolute top-0 bottom-0 bg-amber-400/15 border-x border-amber-400/40 pointer-events-none" style={{ left: `${loopBand.left}%`, width: `${loopBand.width}%` }}>
+                  <span className="absolute top-0.5 left-1 text-[7px] font-black text-amber-300 uppercase tracking-widest">Loop</span>
+                </div>
+              )}
+              <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500 z-20 pointer-events-none shadow-[0_0_12px_rgba(239,68,68,0.7)]" style={{ left: `${playheadPct}%` }}>
+                <div className="w-2.5 h-2.5 bg-red-500 rounded-full -ml-[4.5px] -mt-0.5 border border-white/20 shadow-md"></div>
+              </div>
+            </div>
+          </div>
+
+          {/* Section strip — Suno-style structure overlaid on the timeline */}
+          <div className="h-9 bg-white/[0.03] border-b border-white/5 flex relative shrink-0 select-none">
+            <div className="w-[292px] h-full border-r border-white/5 bg-white/[0.03] shrink-0 flex items-center px-3">
+              <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest font-mono">Sections</span>
+            </div>
+            <div className="flex-1 h-full relative flex">
+              {duration > 0 && sections.map(sec => (
+                <button
+                  key={sec.id}
+                  onClick={() => seekAll(sec.start)}
+                  title={`Seek to ${sec.label} (${fmtTime(sec.start)}) — timing approximate`}
+                  className={`h-full border-r border-white/5 px-2 text-left truncate transition-colors ${activeSection?.id === sec.id ? 'bg-amber-400/20 text-amber-200' : 'text-zinc-400 hover:bg-white/5'}`}
+                  style={{ width: `${Math.max(6, ((sec.end - sec.start) / duration) * 100)}%` }}
+                >
+                  <span className="text-[9px] font-black uppercase tracking-wide truncate block">{sec.label}</span>
+                </button>
+              ))}
+              {duration === 0 && <span className="text-[9px] text-zinc-600 px-3 self-center">Load a song to see its sections here.</span>}
+            </div>
+          </div>
+
+          {/* Lanes */}
+          <div className="flex-1 overflow-y-auto custom-scrollbar relative">
+            {lanes.length === 0 && midiLanes.length === 0 && (
+              <div className="h-full flex flex-col items-center justify-center text-center gap-2 p-4" style={gridBg}>
+                <Music size={28} className="text-zinc-700" />
+                <p className="text-xs font-bold uppercase tracking-widest text-zinc-500">Studio empty</p>
+                <p className="text-[11px] text-zinc-600 max-w-sm leading-relaxed">Add an Inst track (+ MIDI track above), load a song from the Browser, or upload audio — every lane plays in sync through one mix bus.</p>
+              </div>
+            )}
+            {lanes.filter(l => !l.hidden).map((lane, laneIdx) => {
+              const isSelected = selectedLaneId === lane.id;
+              const lanePeaks = peaks[lane.id] || seededPeaks(lane.id, 96);
+              const laneDur = laneDurations[lane.id] || duration || 30;
+              const fadeInPct = lane.fadeIn > 0 ? Math.min(50, (lane.fadeIn / laneDur) * 100) : 0;
+              const fadeOutPct = lane.fadeOut > 0 ? Math.min(50, (lane.fadeOut / laneDur) * 100) : 0;
+              return (
+                <div
+                  key={lane.id}
+                  onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }}
+                  onDoubleClick={() => { setSelectedLaneId(lane.id); setClipPanelOpen(true); }}
+                  onContextMenu={(e) => { e.preventDefault(); setSelectedLaneId(lane.id); setRenamingLaneId(lane.id); setRenameText(lane.name); }}
+                  className={`h-[68px] border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
+                  title="Double-click for Clip Settings · Right-click to rename"
+                >
+                  <div className={`w-[292px] h-full border-r border-white/5 flex shrink-0 select-none ${isSelected ? 'bg-white/[0.07]' : 'bg-white/[0.03]'}`}>
+                    <div className="w-[18px] shrink-0 flex items-start justify-center pt-2 text-[10px] font-bold text-black" style={{ background: lane.color }}>{laneIdx + 1}</div>
+                    <div className="flex-1 min-w-0 flex flex-col justify-center px-2.5 gap-1">
+                    <div className="flex items-center justify-between gap-1">
+                      {renamingLaneId === lane.id ? (
+                        <input
+                          autoFocus
+                          type="text"
+                          value={renameText}
+                          onChange={(e) => setRenameText(e.target.value)}
+                          onClick={(e) => e.stopPropagation()}
+                          onBlur={commitRename}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') commitRename();
+                            if (e.key === 'Escape') setRenamingLaneId(null);
+                          }}
+                          className="w-full bg-white/[0.045] backdrop-blur-xl border border-amber-400/40 rounded px-1.5 py-0.5 text-[10px] font-bold text-zinc-100 outline-none"
+                        />
+                      ) : (
+                        <span className="flex items-center gap-1.5 min-w-0"><span className="w-5 h-5 rounded shrink-0 flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><span className="text-[12px] font-bold truncate text-zinc-100">{lane.name}</span></span>
+                      )}
+                      {lane.kind === 'upload' && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); removeLane(lane.id); }}
+                          className="text-zinc-500 hover:text-red-400 transition-colors shrink-0"
+                          title="Remove lane"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={(e) => { e.stopPropagation(); updateLane(lane.id, { muted: !lane.muted }); }}
+                        className={`w-6 h-5 rounded text-[8px] font-black transition-colors ${lane.muted ? 'bg-red-500 text-white' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}
+                      >
+                        M
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); updateLane(lane.id, { solo: !lane.solo }); }}
+                        className={`w-6 h-5 rounded text-[8px] font-black transition-colors ${lane.solo ? 'bg-yellow-500 text-black' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}
+                      >
+                        S
+                      </button>
+                      <button disabled title="Record-arm: recording input is not connected yet" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed shrink-0">R</button>
+                      <button disabled title="Input monitoring: no live input is connected yet (MIDI controller plays live below)" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed shrink-0">I</button>
+                      <input
+                        type="range" min="0" max="100" value={lane.volume}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateLane(lane.id, { volume: parseInt(e.target.value) })}
+                        className="flex-1 accent-[#d4af37] h-1 cursor-pointer"
+                      />
+                      <span className="text-[8px] font-mono text-zinc-500 w-7 text-right">{lane.volume}%</span>
+                    </div>
+                    </div>
+                  </div>
+                  <div className="flex-1 relative bg-black/25 overflow-hidden h-full" style={gridBg} data-lane-wave onClick={seekFromRuler}>
+                    <span className="absolute top-1 left-2 z-10 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/50 border border-white/10 backdrop-blur-md" style={{ color: lane.color }}>{lane.name} · audio clip</span>
+                    <div className="absolute inset-0 flex items-center px-3 gap-[1.5px]">
+                      {lanePeaks.map((p, i) => {
+                        const played = duration > 0 && (i / lanePeaks.length) * 100 <= playheadPct;
+                        return (
+                          <div
+                            key={i}
+                            className="flex-1 rounded-sm"
+                            style={{ height: `${Math.max(8, p * 52)}px`, backgroundColor: played ? lane.color : `${lane.color}55`, opacity: lane.muted ? 0.25 : 1 }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500/80 pointer-events-none" style={{ left: `${playheadPct}%` }}></div>
+                    {/* Fade overlays + draggable curve handles */}
+                    {fadeInPct > 0 && (
+                      <div className="absolute top-0 bottom-0 left-0 bg-white/[0.06] border-r border-amber-300/50 pointer-events-none" style={{ width: `${fadeInPct}%` }}>
+                        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 40" preserveAspectRatio="none">
+                          <path d={fadePath(lane.fadeCurve, 'in')} fill="none" stroke="#fb923c" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+                        </svg>
+                      </div>
+                    )}
+                    {fadeOutPct > 0 && (
+                      <div className="absolute top-0 bottom-0 right-0 bg-white/[0.06] border-l border-amber-300/50 pointer-events-none" style={{ width: `${fadeOutPct}%` }}>
+                        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 40" preserveAspectRatio="none">
+                          <path d={fadePath(lane.fadeCurve, 'out')} fill="none" stroke="#fb923c" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+                        </svg>
+                      </div>
+                    )}
+                    {fadeInPct > 0 && (
+                      <div
+                        onPointerDown={startFadeDrag(lane, 'in')}
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute top-1 w-3 h-3 rounded-full bg-amber-300 border border-white/60 cursor-ew-resize z-10 shadow"
+                        style={{ left: `calc(${fadeInPct}% - 6px)` }}
+                        title={`Fade in ${lane.fadeIn.toFixed(1)}s (${lane.fadeCurve}) — drag to change length`}
+                      />
+                    )}
+                    {fadeOutPct > 0 && (
+                      <div
+                        onPointerDown={startFadeDrag(lane, 'out')}
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute top-1 w-3 h-3 rounded-full bg-amber-300 border border-white/60 cursor-ew-resize z-10 shadow"
+                        style={{ right: `calc(${fadeOutPct}% - 6px)` }}
+                        title={`Fade out ${lane.fadeOut.toFixed(1)}s (${lane.fadeCurve}) — drag to change length`}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {/* MIDI LANES */}
+            {midiLanes.filter(l => !l.hidden).map((lane, midiIdx) => {
+              const isSelected = selectedMidiLaneId === lane.id;
+              const pitches = lane.notes.map(n => n.pitch);
+              const low = pitches.length > 0 ? Math.min(...pitches) - 1 : 48;
+              const high = pitches.length > 0 ? Math.max(...pitches) + 1 : 71;
+              const laneLen = Math.max(duration || 30, ...lane.notes.map(n => n.end), 8);
+              return (
+                <div
+                  key={lane.id}
+                  onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }}
+                  onDoubleClick={() => setEditingMidiLaneId(lane.id)}
+                  className={`h-[68px] border-b border-white/5 flex cursor-pointer transition-colors ${isSelected ? 'bg-white/[0.035]' : 'hover:bg-white/[0.015]'}`}
+                  title="MIDI lane — double-click to open the piano roll"
+                >
+                  <div className={`w-[292px] h-full border-r border-white/5 flex shrink-0 select-none ${isSelected ? 'bg-white/[0.07]' : 'bg-white/[0.03]'}`}>
+                    <div className="w-[18px] shrink-0 flex items-start justify-center pt-2 text-[10px] font-bold text-black" style={{ background: lane.color }}>{lanes.filter(l => !l.hidden).length + midiIdx + 1}</div>
+                    <div className="flex-1 min-w-0 flex flex-col justify-center px-2.5 gap-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="flex items-center gap-1.5 min-w-0"><span className="w-5 h-5 rounded shrink-0 flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><span className="text-[12px] font-bold truncate text-zinc-100">{lane.name}</span></span>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); removeMidiLane(lane.id); }}
+                        className="text-zinc-500 hover:text-red-400 transition-colors shrink-0"
+                        title="Remove MIDI lane"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={(e) => { e.stopPropagation(); updateMidiLane(lane.id, { muted: !lane.muted }); }}
+                        className={`w-6 h-5 rounded text-[8px] font-black transition-colors ${lane.muted ? 'bg-red-500 text-white' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}
+                      >
+                        M
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); updateMidiLane(lane.id, { solo: !lane.solo }); }}
+                        className={`w-6 h-5 rounded text-[8px] font-black transition-colors ${lane.solo ? 'bg-yellow-500 text-black' : 'bg-white/10 hover:bg-zinc-700 text-zinc-400'}`}
+                      >
+                        S
+                      </button>
+                      <button disabled title="Record-arm: recording input is not connected yet" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed shrink-0">R</button>
+                      <button disabled title="Input monitoring: no live input is connected yet (MIDI controller plays live below)" className="w-6 h-5 rounded text-[8px] font-black bg-white/5 text-zinc-600 cursor-not-allowed shrink-0">I</button>
+                      <input
+                        type="range" min="0" max="100" value={lane.volume}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })}
+                        className="flex-1 accent-[#d4af37] h-1 cursor-pointer"
+                      />
+                      <span className="text-[8px] font-mono text-zinc-500 w-7 text-right">{lane.volume}%</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setEditingMidiLaneId(editingMidiLaneId === lane.id ? null : lane.id); }}
+                        className="flex-1 py-0.5 rounded text-[8px] font-black uppercase bg-white/10 hover:bg-white/15 text-zinc-300 transition-colors"
+                      >
+                        Piano roll
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); exportMidiLane(lane); }}
+                        className="flex-1 py-0.5 rounded text-[8px] font-black uppercase bg-white/10 hover:bg-white/15 text-zinc-300 transition-colors flex items-center justify-center gap-0.5"
+                        title="Download this lane as a .mid file"
+                      >
+                        <FileDown size={9} /> .mid
+                      </button>
+                    </div>
+                    </div>
+                  </div>
+                  <div className="flex-1 relative bg-black/25 overflow-hidden h-full" style={gridBg} onClick={() => setEditingMidiLaneId(lane.id)}>
+                    <span className="absolute top-1 left-2 z-10 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/50 border border-white/10 backdrop-blur-md" style={{ color: lane.color }}>{lane.name} · MIDI clip · {lane.notes.length} notes</span>
+                    {lane.notes.map(note => (
+                      <div
+                        key={note.id}
+                        className="absolute rounded-[2px]"
+                        style={{
+                          left: `${(note.start / laneLen) * 100}%`,
+                          width: `${Math.max(0.6, ((note.end - note.start) / laneLen) * 100)}%`,
+                          top: `${((high - note.pitch) / (high - low + 1)) * 100}%`,
+                          height: `${100 / (high - low + 1)}%`,
+                          backgroundColor: lane.color,
+                          opacity: lane.muted ? 0.25 : 0.9,
+                        }}
+                        title={`${midiName(note.pitch)} · ${note.start.toFixed(2)}s`}
+                      />
+                    ))}
+                    <div className="absolute top-0 bottom-0 w-[1.5px] bg-red-500/80 pointer-events-none" style={{ left: `${playheadPct}%` }}></div>
+                    {lane.notes.length === 0 && <span className="absolute inset-0 flex items-center justify-center text-[9px] text-zinc-600">No notes — open the piano roll to add some.</span>}
+                  </div>
+                </div>
+              );
+            })}
+            {lanes.length > 0 && lanes.every(l => l.hidden) && midiLanes.every(l => l.hidden) && (
+              <div className="px-4 py-4 text-center">
+                <p className="text-[11px] text-zinc-500">All lanes are hidden — they keep playing in the mix. Press <span className="font-mono text-zinc-300">Shift-Alt-H</span> to show them again.</p>
+              </div>
+            )}
+            {/* MIDI CONTROLLER */}
+            <div className="px-4 py-3 border-t border-white/5 flex flex-wrap items-center gap-2">
+              <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest">MIDI controller</span>
+              {midiStatus === 'on' ? (
+                <span className="text-[10px] text-emerald-400 font-bold">Connected: {midiInputs.join(', ')}</span>
+              ) : midiStatus === 'connecting' ? (
+                <span className="text-[10px] text-zinc-400">Connecting…</span>
+              ) : midiStatus === 'unsupported' ? (
+                <span className="text-[10px] text-zinc-500">Web MIDI is not supported in this browser.</span>
+              ) : (
+                <button
+                  onClick={() => void connectMidiController()}
+                  className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-[9px] font-black uppercase text-zinc-300 transition-colors"
+                >
+                  Connect controller
+                </button>
+              )}
+              <span className="text-[9px] text-zinc-600 leading-snug">Plays the synth preview voice live. Recording from a controller is not supported yet.</span>
+            </div>
+            <p className="text-[9px] text-zinc-600 px-4 py-3 leading-relaxed">
+              Waveforms show real decoded peaks when the file can be read; otherwise a placeholder pattern is drawn. Section timings are proportional to the lyrics and approximate — the audio itself is the truth. MIDI lanes use a simple synth preview voice, not a sampled instrument.
+            </p>
+          </div>
+
+          {/* PIANO ROLL — edits the selected MIDI lane */}
+          {editingMidiLaneId && (() => {
+            const lane = midiLanes.find(l => l.id === editingMidiLaneId);
+            if (!lane) return null;
+            const laneMaxEnd = Math.max(0, ...lane.notes.map(n => n.end));
+            const prDuration = Math.max(duration || 0, laneMaxEnd, 8);
+            return (
+              <div className="border-t border-white/10 bg-white/[0.045] backdrop-blur-xl shrink-0 max-h-[46%] overflow-y-auto custom-scrollbar">
+                <div className="flex items-center justify-between px-3 py-2 border-b border-white/5 sticky top-0 bg-white/[0.045] backdrop-blur-xl z-10">
+                  <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">
+                    Piano roll — <span style={{ color: lane.color }}>{lane.name}</span>
+                    <span className="normal-case font-bold text-zinc-600 ml-2">MIDI edits are session-only (export .mid to keep them)</span>
+                  </span>
+                  <button onClick={() => setEditingMidiLaneId(null)} className="text-zinc-500 hover:text-white transition-colors" title="Close piano roll">
+                    <X size={13} />
+                  </button>
+                </div>
+                <PianoRoll
+                  notes={lane.notes}
+                  onChange={(notes) => updateMidiLane(lane.id, { notes })}
+                  duration={prDuration}
+                  color={lane.color}
+                  onPreviewNote={previewMidiNote}
+                  bpm={bpm}
+                  beatsPerBar={beatsPerBar}
+                  playheadTime={currentTime}
+                />
+              </div>
+            );
+          })()}
+
+          {/* MUSICAL TYPING STRIP */}
+          {typingOn && (
+            <div className="border-t border-white/10 bg-white/[0.045] backdrop-blur-xl shrink-0 px-3 py-2 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[9px] font-black text-zinc-500 uppercase tracking-widest">Musical typing</span>
+                <span className="text-[9px] font-mono text-zinc-400">Octave {typingOctave >= 0 ? '+' : ''}{typingOctave} (Z / X to shift) · base {midiName(60 + typingOctave * 12)}</span>
+                <button
+                  onClick={() => setArpOn(!arpOn)}
+                  className={`px-2 py-0.5 rounded text-[9px] font-black uppercase transition-colors ${arpOn ? 'bg-amber-400/20 text-amber-200 border border-amber-400/30' : 'bg-white/5 text-zinc-400 border border-white/5'}`}
+                >
+                  Arpeggiator {arpOn ? 'On' : 'Off'}
+                </button>
+                <button
+                  onClick={() => setChordOn(!chordOn)}
+                  className={`px-2 py-0.5 rounded text-[9px] font-black uppercase transition-colors ${chordOn ? 'bg-amber-400/20 text-amber-200 border border-amber-400/30' : 'bg-white/5 text-zinc-400 border border-white/5'}`}
+                >
+                  Chord mode {chordOn ? 'On' : 'Off'}
+                </button>
+                <span className="text-[9px] text-zinc-600">Hold keys to play — the typing keyboard is a simple synth preview voice, not a sampled instrument.</span>
+              </div>
+              <div className="flex gap-1 overflow-x-auto custom-scrollbar">
+                {TYPING_KEYS.map(k => {
+                  const offset = TYPING_MAP[k];
+                  const midi = 60 + typingOctave * 12 + offset;
+                  const isBlack = [1, 3, 6, 8, 10, 13].includes(offset % 12);
+                  const isHeld = heldKeys.includes(k);
+                  return (
+                    <button
+                      key={k}
+                      onPointerDown={() => { if (arpOn) { arpHeldRef.current.set(k, midi); startArpTimer(); } else { playTypingNote(k, midi); } setHeldKeys(prev => (prev.includes(k) ? prev : [...prev, k])); }}
+                      onPointerUp={() => {
+                        if (arpOn) { arpHeldRef.current.delete(k); } else {
+                          const stops = typingVoicesRef.current.get(k);
+                          stops?.forEach(s => { try { s(); } catch { /* noop */ } });
+                          typingVoicesRef.current.delete(k);
+                        }
+                        setHeldKeys(prev => prev.filter(x => x !== k));
+                      }}
+                      onPointerLeave={() => {
+                        if (arpOn) { arpHeldRef.current.delete(k); } else {
+                          const stops = typingVoicesRef.current.get(k);
+                          stops?.forEach(s => { try { s(); } catch { /* noop */ } });
+                          typingVoicesRef.current.delete(k);
+                        }
+                        setHeldKeys(prev => prev.filter(x => x !== k));
+                      }}
+                      className={`shrink-0 w-9 h-12 rounded-b-md border flex flex-col items-center justify-end pb-1 transition-colors ${isHeld ? 'bg-amber-400 border-amber-300' : isBlack ? 'bg-[#222226] border-black/40 text-zinc-400' : 'bg-[#e8e8e8] border-black/20 text-zinc-700'}`}
+                      title={`${midiName(midi)} — press "${k.toUpperCase()}"`}
+                    >
+                      <span className="text-[9px] font-black font-mono">{k.toUpperCase()}</span>
+                      <span className="text-[7px] font-mono opacity-70">{midiName(midi)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
 
       {/* MIXER — real faders/pan/mute/solo for every track + master */}
       {(
-        <div className="shrink-0 border-t border-amber-400/20 bg-white/[0.05] backdrop-blur-2xl px-3 py-2 z-40">
+        <div className={`${mixerOpen ? 'flex-1 min-h-0' : 'shrink-0'} border-t border-white/10 bg-black/35 backdrop-blur-2xl px-3 py-2 z-40 flex flex-col overflow-hidden`}>
           <button onClick={toggleMixer} aria-expanded={mixerOpen} title={mixerOpen?'Collapse mixer':'Expand mixer'} className="w-full flex items-center gap-2 mb-1.5 text-left">
             <span className="text-amber-300 text-[10px]">{mixerOpen?'▾':'▸'}</span>
-            <span className="text-[9px] font-black uppercase tracking-[0.25em] text-amber-200">Mixer</span>
+            <span className="text-[11px] font-bold text-zinc-200">Edit ▾&nbsp;&nbsp;Options ▾&nbsp;&nbsp;View ▾</span><span className="text-[10px] text-zinc-500 hidden xl:inline">Sends on Faders: Off</span><span className="hidden md:flex rounded bg-black/50 border border-white/10 p-0.5 text-[10px]"><span className="px-2 py-0.5 text-zinc-400">Single</span><span className="px-2 py-0.5 rounded bg-gradient-to-r from-amber-200 to-[#d4af37] text-black font-bold">Tracks</span><span className="px-2 py-0.5 text-zinc-400">All</span></span><span className="text-[9px] font-black uppercase tracking-[0.25em] text-amber-200">Mixer</span>
             <span className="text-[9px] text-zinc-500">{mixerOpen?'Faders, pan, mute & solo are live on the mix bus. No level meters yet — fader position only.':`${lanes.length+midiLanes.length} tracks + Stereo Out / Master — tap to expand`}</span>
             <span className="ml-auto text-[9px] font-black uppercase text-zinc-400">{mixerOpen?'Collapse':'Expand'}</span>
           </button>
           {mixerOpen && (<>
-          <div className="flex gap-2 overflow-x-auto custom-scrollbar pb-1">
+          <div className="flex gap-1.5 overflow-x-auto custom-scrollbar pb-1 flex-1 min-h-0 items-stretch">
+            <div className="w-[76px] shrink-0 flex flex-col justify-between py-2 text-right text-[9px] text-zinc-500"><span>Setting</span><span>EQ</span><span>MIDI FX</span><span>Input</span><span>Audio FX</span><span>Sends</span><span>Output</span><span>Group</span><span>Automation</span><span>Track Icon</span><span>Pan</span><span>dB</span><span className="flex-1" /><span>Mute / Solo</span><span>Name</span></div>
             {lanes.map(lane => (
-              <div key={lane.id} onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }} className={`w-[92px] shrink-0 rounded-2xl border backdrop-blur-xl px-2 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`}>
-                <span className="text-[8px] font-black uppercase tracking-wider text-zinc-500">Input · Audio FX</span>
+              <div key={lane.id} onClick={() => { setSelectedLaneId(lane.id); setSelectedMidiLaneId(null); }} className={`w-[84px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`}>
+                <span className="w-full h-4 rounded-sm bg-white/[0.07]" /><span className="w-full text-center text-[8px] font-bold rounded-sm bg-amber-400/25 text-amber-100 py-0.5">Audio In</span><span className="w-full h-4 rounded-sm bg-white/[0.05]" />
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
-                <div className="h-[104px] flex items-center justify-center"><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[96px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader`} /></div>
+                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center"><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader`} /></div>
                 <span className="text-[9px] font-mono text-zinc-400">{lane.volume}%</span>
                 <input type="range" min="-100" max="100" value={lane.pan} onClick={e => e.stopPropagation()} onChange={e => updateLane(lane.id, { pan: parseInt(e.target.value) })} className="w-full accent-[#d4af37] cursor-pointer h-1" title="Pan" />
                 <span className="text-[8px] font-mono text-zinc-500">{lane.pan > 0 ? `R${lane.pan}` : lane.pan < 0 ? `L${Math.abs(lane.pan)}` : 'C'}</span>
@@ -2334,10 +2368,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
               </div>
             ))}
             {midiLanes.map(lane => (
-              <div key={lane.id} onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }} onDoubleClick={() => setEditingMidiLaneId(lane.id)} className={`w-[92px] shrink-0 rounded-2xl border backdrop-blur-xl px-2 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedMidiLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`} title="Double-click to open piano roll">
-                <span className="text-[8px] font-black uppercase tracking-wider text-zinc-500">MIDI FX · Inst</span>
+              <div key={lane.id} onClick={() => { setSelectedMidiLaneId(lane.id); setSelectedLaneId(null); }} onDoubleClick={() => setEditingMidiLaneId(lane.id)} className={`w-[84px] shrink-0 rounded-md border backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1 cursor-pointer ${selectedMidiLaneId === lane.id ? 'border-amber-400/50 bg-amber-400/10' : 'border-white/10 bg-white/[0.04]'}`} title="Double-click to open piano roll">
+                <span className="w-full h-4 rounded-sm bg-white/[0.07]" /><span className="w-full text-center text-[8px] font-bold rounded-sm bg-amber-400/25 text-amber-100 py-0.5">SwCafe Inst</span><span className="w-full h-4 rounded-sm bg-white/[0.05]" />
                 <span className="text-[10px] font-bold truncate w-full text-center" style={{ color: lane.color }}>{lane.name}</span>
-                <div className="h-[104px] flex items-center justify-center"><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[96px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader`} /></div>
+                <span className="text-[8px] text-zinc-400">Stereo Out</span><span className="text-[8px] font-bold text-amber-300">Read</span><span className="w-5 h-5 rounded flex items-center justify-center text-[11px] text-black" style={{ background: lane.color }}>♪</span><div className="flex-1 min-h-[90px] flex items-center justify-center"><input type="range" min="0" max="100" value={lane.volume} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { volume: parseInt(e.target.value) })} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer" title={`${lane.name} fader`} /></div>
                 <span className="text-[9px] font-mono text-zinc-400">{lane.volume}%</span>
                 <input type="range" min="-100" max="100" value={lane.pan} onClick={e => e.stopPropagation()} onChange={e => updateMidiLane(lane.id, { pan: parseInt(e.target.value) })} className="w-full accent-[#d4af37] cursor-pointer h-1" title="Pan" />
                 <span className="text-[8px] font-mono text-zinc-500">{lane.pan > 0 ? `R${lane.pan}` : lane.pan < 0 ? `L${Math.abs(lane.pan)}` : 'C'}</span>
@@ -2347,10 +2381,10 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
                 </div>
               </div>
             ))}
-            <div className="w-[92px] shrink-0 rounded-2xl border border-amber-400/40 bg-amber-400/[0.08] backdrop-blur-xl px-2 py-2 flex flex-col items-center gap-1">
+            <div className="w-[84px] shrink-0 rounded-md border border-amber-400/40 bg-amber-400/[0.08] backdrop-blur-xl px-1.5 py-2 flex flex-col items-center gap-1">
               <span className="text-[8px] font-black uppercase tracking-wider text-amber-200">Master</span>
               <span className="text-[10px] font-bold text-amber-100">Stereo Out</span>
-              <div className="h-[104px] flex items-center justify-center"><input type="range" min="0" max="100" value={masterVolume} onChange={e => setMasterVolume(parseInt(e.target.value))} className="w-[96px] -rotate-90 accent-[#d4af37] cursor-pointer" title="Master fader" /></div>
+              <div className="flex-1 min-h-[90px] flex items-center justify-center"><input type="range" min="0" max="100" value={masterVolume} onChange={e => setMasterVolume(parseInt(e.target.value))} className="w-[170px] -rotate-90 accent-[#d4af37] cursor-pointer" title="Master fader" /></div>
               <span className="text-[9px] font-mono text-zinc-300">{masterVolume}%</span>
               <span className="text-[8px] text-zinc-500 text-center leading-tight">Bounce Mix exports this bus</span>
             </div>
@@ -2358,6 +2392,9 @@ const StudioView: React.FC<{ onOpenVoice: () => void; onPlay?: (title: string, a
           </div></>)}
         </div>
       )}
+
+        </div>
+      </div>
 
       <style>{`
         .custom-scrollbar::-webkit-scrollbar { width: 5px; height: 6px; }
